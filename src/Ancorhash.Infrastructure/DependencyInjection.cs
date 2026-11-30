@@ -21,8 +21,8 @@ public static class DependencyInjection
     private const string FunctionsEnvironmentConfigKey = "AZURE_FUNCTIONS_ENVIRONMENT";
 
     /// <summary>
-    /// Registra le implementazioni Infrastructure (Nethereum, Azure AI) e le
-    /// configurazioni con validazione fail-fast all'avvio.
+    /// Registra le implementazioni Infrastructure (Nethereum, Azure AI, verifica
+    /// delle chiavi API) e le configurazioni con validazione fail-fast all'avvio.
     /// Il relayer firma con la chiave in Azure Key Vault di Blockchain:Relayer;
     /// Evm:RelayerPrivateKey, in chiaro, è ammessa solo nello sviluppo locale e
     /// solo con reti di test.
@@ -60,6 +60,15 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
         services.AddHttpClient<ITurnstileValidator, CloudflareTurnstileValidator>();
+
+        // Chiavi API delle integrazioni: in configurazione solo i loro SHA-256.
+        services.AddOptions<ApiKeyOptions>()
+            .Bind(configuration.GetSection(ApiKeyOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.TryAddEnumerable(
+            ServiceDescriptor.Singleton<IValidateOptions<ApiKeyOptions>, ApiKeyOptionsValidator>());
+        services.AddSingleton<IApiKeyValidator, Sha256ApiKeyValidator>();
 
         // Oracolo prezzi: HttpClient nominato (safe per il consumo da singleton)
         // + IMemoryCache condiviso con il rate limiter.

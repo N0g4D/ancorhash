@@ -1,8 +1,6 @@
-using System.Text.Json;
 using Ancorhash.Api.Contracts;
 using Ancorhash.Api.Http;
 using Ancorhash.Core.Abstractions;
-using Ancorhash.Core.Exceptions;
 using Ancorhash.Core.Models;
 using Ancorhash.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Http;
@@ -11,40 +9,50 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using static Ancorhash.Api.Contracts.ApiResults;
+using static Ancorhash.Api.Http.NotarizationHttp;
 
 namespace Ancorhash.Api.Functions;
 
 /// <summary>
-/// POST /api/v1/notarize e POST /api/v1/notarize/batch — ancorano su
-/// AncorhashRegistry digest calcolati lato client.
+/// POST /api/v1/notarize e POST /api/v1/notarize/batch — le API delle integrazioni
+/// (bot, flussi RPA, agent): ancorano su AncorhashRegistry digest calcolati lato client.
 /// Idempotenti: un digest già ancorato è un 200 con l'orario originale, mai un
 /// errore. 202 se la transazione è partita ma la receipt non è arrivata in tempo:
 /// ripetere la stessa richiesta è sicuro e restituisce l'orario di ancoraggio.
-/// Autenticazione: function key nativa di Azure Functions più Turnstile, su
-/// entrambi gli endpoint.
+/// Autenticazione: header X-Api-Key, verificato da questo codice e non dall'host
+/// (il trigger è anonimo) confrontandone lo SHA-256 con gli hash in Api:KeyHashes,
+/// più un rate limit per chiave. Niente Turnstile: i client sono programmi. La demo
+/// pubblica della web app è <see cref="DemoNotarizeFunction"/>.
 /// </summary>
 public sealed class NotarizeFunction(
     INotarizationService notarizationService,
-    ITurnstileValidator turnstileValidator,
+    IApiKeyValidator apiKeyValidator,
+    FixedWindowRateLimiter rateLimiter,
+    IOptions<ApiKeyOptions> apiKeyOptions,
     IOptions<BlockchainOptions> blockchainOptions,
     ILogger<NotarizeFunction> logger)
 {
+    /// <summary>Header con la chiave API.</summary>
+    public const string ApiKeyHeader = "X-Api-Key";
+
+    private static readonly TimeSpan RateLimitWindow = TimeSpan.FromMinutes(1);
+
     [Function("Notarize")]
     public async Task<IActionResult> RunAsync(
-        [HttpTrigger(AuthorizationLevel.Function, "post", Route = "v1/notarize")]
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/notarize")]
         HttpRequest request,
         CancellationToken cancellationToken)
     {
+        var rejected = RejectUnauthorized(request, "Notarize");
+        if (rejected is not null)
+        {
+            return rejected;
+        }
+
         var (payload, invalidBody) = await ReadJsonAsync<NotarizeHttpRequest>(request, cancellationToken);
         if (payload is null)
         {
             return invalidBody!;
-        }
-
-        var rejected = await RejectUnverifiedAsync(request, payload.TurnstileToken, cancellationToken);
-        if (rejected is not null)
-        {
-            return rejected;
         }
 
         var command = new NotarizationCommand(
@@ -52,28 +60,30 @@ public sealed class NotarizeFunction(
             DocumentHash: payload.DocumentHash ?? string.Empty,
             ChainId: payload.ChainId ?? 0);
 
-        return await NotarizeAsync(
+        return await RespondAsync(
             "Notarize",
             () => notarizationService.NotarizeAsync(command, cancellationToken),
-            (result, explorerUrl) => NotarizeHttpResponse.From(result, result.Documents[0], explorerUrl));
+            (result, explorerUrl) => NotarizeHttpResponse.From(result, result.Documents[0], explorerUrl),
+            blockchainOptions.Value,
+            logger);
     }
 
     [Function("NotarizeBatch")]
     public async Task<IActionResult> RunBatchAsync(
-        [HttpTrigger(AuthorizationLevel.Function, "post", Route = "v1/notarize/batch")]
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/notarize/batch")]
         HttpRequest request,
         CancellationToken cancellationToken)
     {
+        var rejected = RejectUnauthorized(request, "NotarizeBatch");
+        if (rejected is not null)
+        {
+            return rejected;
+        }
+
         var (payload, invalidBody) = await ReadJsonAsync<NotarizeBatchHttpRequest>(request, cancellationToken);
         if (payload is null)
         {
             return invalidBody!;
-        }
-
-        var rejected = await RejectUnverifiedAsync(request, payload.TurnstileToken, cancellationToken);
-        if (rejected is not null)
-        {
-            return rejected;
         }
 
         var command = new BatchNotarizationCommand(
@@ -84,100 +94,48 @@ public sealed class NotarizeFunction(
                 .ToList() ?? [],
             ChainId: payload.ChainId ?? 0);
 
-        return await NotarizeAsync(
+        return await RespondAsync(
             "NotarizeBatch",
             () => notarizationService.NotarizeBatchAsync(command, cancellationToken),
-            NotarizeBatchHttpResponse.From);
+            NotarizeBatchHttpResponse.From,
+            blockchainOptions.Value,
+            logger);
     }
 
     /// <summary>
-    /// Esegue la notarizzazione e mappa l'esito: 200 se tutto è on-chain, 202 se
-    /// qualcosa attende la conferma, e gli errori di dominio sui codici HTTP.
+    /// Prima di leggere il body: una chiave API valida (401), poi il rate limit di
+    /// quella chiave (429). Le richieste senza chiave valida non consumano il limite
+    /// di nessuna chiave. Della chiave, nei log, finisce solo l'identificativo
+    /// ricavato dal suo hash, e solo quando è riconosciuta.
     /// </summary>
-    private async Task<IActionResult> NotarizeAsync(
-        string operation,
-        Func<Task<NotarizationResult>> notarize,
-        Func<NotarizationResult, string?, object> toResponse)
+    private IActionResult? RejectUnauthorized(HttpRequest request, string operation)
     {
-        try
-        {
-            var result = await notarize();
-            var body = toResponse(result, ExplorerUrl(result.ChainId));
-            return result.IsPending
-                ? new ObjectResult(body) { StatusCode = StatusCodes.Status202Accepted }
-                : new OkObjectResult(body);
-        }
-        catch (NotarizationValidationException ex)
-        {
-            logger.LogWarning("{Operation} rifiutata: {Reason}", operation, ex.Message);
-            return Error(StatusCodes.Status400BadRequest, ex.Message);
-        }
-        catch (UnsupportedChainException ex)
+        var presented = request.Headers[ApiKeyHeader];
+
+        // Una sola chiave per richiesta: più header X-Api-Key sono un errore del client.
+        if (presented.Count != 1 || !apiKeyValidator.TryValidate(presented[0], out var keyId))
         {
             logger.LogWarning(
-                "{Operation} rifiutata: chain {ChainId} non supportata", operation, ex.ChainId);
-            return Error(StatusCodes.Status400BadRequest, ex.Message);
+                "{Operation} rifiutata: chiave API {Reason} dall'IP {ClientIp}",
+                operation,
+                presented.Count == 0 ? "mancante" : "non valida",
+                ClientIpResolver.Resolve(request.HttpContext));
+            return Error(StatusCodes.Status401Unauthorized,
+                $"Chiave API mancante o non valida: inviarla nell'header {ApiKeyHeader}.");
         }
-        catch (BlockchainUnavailableException ex)
+
+        var limit = apiKeyOptions.Value.RequestsPerMinutePerKey;
+        if (!rateLimiter.TryAcquire($"api-key:{keyId}", limit, RateLimitWindow, out var retryAfter))
         {
-            logger.LogError(ex, "{Operation}: nodo RPC non raggiungibile", operation);
-            return Error(StatusCodes.Status502BadGateway,
-                "Nodo blockchain non raggiungibile. Riprovare più tardi.");
+            logger.LogWarning(
+                "{Operation} rifiutata: rate limit superato per la chiave API {ApiKeyId} ({MaxRequests} req/{WindowSeconds}s)",
+                operation, keyId, limit, RateLimitWindow.TotalSeconds);
+            request.HttpContext.Response.Headers.RetryAfter = FixedWindowRateLimiter.ToRetryAfterHeader(retryAfter);
+            return Error(StatusCodes.Status429TooManyRequests,
+                "Troppe richieste con questa chiave API. Riprovare dopo i secondi indicati da Retry-After.");
         }
-        catch (BlockchainTransactionException ex)
-        {
-            logger.LogError(ex, "{Operation}: ancoraggio on-chain fallito", operation);
-            return Error(StatusCodes.Status500InternalServerError, ex.InnerException?.Message ?? ex.Message);
-        }
+
+        logger.LogInformation("{Operation}: richiesta con la chiave API {ApiKeyId}", operation, keyId);
+        return null;
     }
-
-    /// <summary>
-    /// Difesa anti-draining: la verifica anti-bot avviene PRIMA di ogni
-    /// validazione di dominio e di ogni interazione con la blockchain.
-    /// </summary>
-    private async Task<IActionResult?> RejectUnverifiedAsync(
-        HttpRequest request,
-        string? turnstileToken,
-        CancellationToken cancellationToken)
-    {
-        var clientIp = ClientIpResolver.Resolve(request.HttpContext);
-        if (await turnstileValidator.ValidateAsync(turnstileToken ?? string.Empty, clientIp, cancellationToken))
-        {
-            return null;
-        }
-
-        logger.LogWarning(
-            "Notarize bloccata: verifica Turnstile fallita per IP {ClientIp}", clientIp);
-        return Error(StatusCodes.Status403Forbidden,
-            "Verifica anti-bot fallita. Aggiorna la pagina e riprova.");
-    }
-
-    private static async Task<(T? Payload, IActionResult? Error)> ReadJsonAsync<T>(
-        HttpRequest request,
-        CancellationToken cancellationToken)
-        where T : class
-    {
-        if (!request.HasJsonContentType())
-        {
-            return (null, Error(StatusCodes.Status400BadRequest,
-                "Il body deve essere JSON (Content-Type: application/json)."));
-        }
-
-        try
-        {
-            var payload = await request.ReadFromJsonAsync<T>(cancellationToken);
-            return payload is null
-                ? (null, Error(StatusCodes.Status400BadRequest, "Body della richiesta mancante."))
-                : (payload, null);
-        }
-        catch (JsonException)
-        {
-            return (null, Error(StatusCodes.Status400BadRequest, "Body JSON non valido."));
-        }
-    }
-
-    private string? ExplorerUrl(int chainId) =>
-        blockchainOptions.Value.Networks.TryGetValue(chainId, out var network)
-            ? network.ExplorerUrl
-            : null;
 }

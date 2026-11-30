@@ -5,10 +5,10 @@ using Ancorhash.Core.Models;
 namespace Ancorhash.Api.Contracts;
 
 /// <summary>
-/// Risposta di POST /api/v1/notarize, e forma di ogni elemento della risposta
-/// batch. È una ricevuta autosufficiente: con digest, rete, registry e anchorer
-/// chiunque può verificarla leggendo anchoredAt(digest, anchorer) sul registry,
-/// senza fidarsi di Ancorhash.
+/// Risposta di POST /api/v1/notarize e di POST /api/v1/demo/notarize, e forma di
+/// ogni elemento della risposta batch. È una ricevuta autosufficiente: con digest,
+/// rete, registry e anchorer chiunque può verificarla leggendo
+/// anchoredAt(digest, anchorer) sul registry, senza fidarsi di Ancorhash.
 /// </summary>
 public sealed record NotarizeHttpResponse
 {

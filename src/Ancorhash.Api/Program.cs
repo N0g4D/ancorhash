@@ -1,3 +1,4 @@
+using Ancorhash.Api.Http;
 using Ancorhash.Api.Middleware;
 using Ancorhash.Core;
 using Ancorhash.Infrastructure;
@@ -16,7 +17,8 @@ var builder = FunctionsApplication.CreateBuilder(args);
 
 builder.ConfigureFunctionsWebApplication();
 
-// Anti-draining: rate limiting per IP su /notarize, prima di ogni function.
+// Anti-draining: rate limiting per IP sulla demo pubblica, prima di ogni function.
+// Le integrazioni hanno un limite per chiave API, nella loro function.
 builder.UseMiddleware<RateLimitingMiddleware>();
 
 // Azure Key Vault come configuration provider per i segreti dell'app: il segreto
@@ -43,6 +45,8 @@ builder.Services.AddOpenTelemetry()
 // .UseAzureMonitorExporter();
 
 builder.Services.AddMemoryCache();
+// Contatori in memoria, quindi per istanza: per IP sulla demo, per chiave API sulle integrazioni.
+builder.Services.AddSingleton<FixedWindowRateLimiter>();
 
 builder.Services
     .AddAncorhashCore()

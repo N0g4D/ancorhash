@@ -1,0 +1,97 @@
+using Ancorhash.Api.Contracts;
+using Ancorhash.Api.Http;
+using Ancorhash.Core.Abstractions;
+using Ancorhash.Core.Models;
+using Ancorhash.Infrastructure.Configuration;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using static Ancorhash.Api.Contracts.ApiResults;
+using static Ancorhash.Api.Http.NotarizationHttp;
+
+namespace Ancorhash.Api.Functions;
+
+/// <summary>
+/// POST /api/v1/demo/notarize — la demo pubblica della web app: un digest per
+/// richiesta, e solo su reti di test (IsTestnet = true), dove il gas non vale niente.
+/// Anonima e senza chiave API, perché una chiave nel bundle del browser sarebbe
+/// pubblica: la proteggono il rate limit per IP del <see cref="Middleware.RateLimitingMiddleware"/>
+/// e Cloudflare Turnstile, verificato prima di ogni validazione di dominio. Stessa
+/// idempotenza e stessa ricevuta di /api/v1/notarize, che è l'endpoint per le
+/// integrazioni (<see cref="NotarizeFunction"/>).
+/// </summary>
+public sealed class DemoNotarizeFunction(
+    INotarizationService notarizationService,
+    ITurnstileValidator turnstileValidator,
+    IOptions<BlockchainOptions> blockchainOptions,
+    ILogger<DemoNotarizeFunction> logger)
+{
+    /// <summary>
+    /// Percorso dell'endpoint, con il prefisso "api" predefinito di host.json: è
+    /// quello su cui il <see cref="Middleware.RateLimitingMiddleware"/> applica il limite per IP.
+    /// </summary>
+    public const string EndpointPath = "/api/v1/demo/notarize";
+
+    [Function("DemoNotarize")]
+    public async Task<IActionResult> RunAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/demo/notarize")]
+        HttpRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (payload, invalidBody) = await ReadJsonAsync<DemoNotarizeHttpRequest>(request, cancellationToken);
+        if (payload is null)
+        {
+            return invalidBody!;
+        }
+
+        var rejected = await RejectUnverifiedAsync(request, payload.TurnstileToken, cancellationToken);
+        if (rejected is not null)
+        {
+            return rejected;
+        }
+
+        var chainId = payload.ChainId ?? 0;
+        if (blockchainOptions.Value.Networks.TryGetValue(chainId, out var network) && !network.IsTestnet)
+        {
+            logger.LogWarning(
+                "DemoNotarize rifiutata: la chain {ChainId} non è una rete di test", chainId);
+            return Error(StatusCodes.Status400BadRequest,
+                $"La demo funziona solo su reti di test, e la rete con chain_id {chainId} non lo è. Per le altre reti c'è /api/v1/notarize, con una chiave API.");
+        }
+
+        var command = new NotarizationCommand(
+            DocumentId: payload.DocumentId ?? string.Empty,
+            DocumentHash: payload.DocumentHash ?? string.Empty,
+            ChainId: chainId);
+
+        return await RespondAsync(
+            "DemoNotarize",
+            () => notarizationService.NotarizeAsync(command, cancellationToken),
+            (result, explorerUrl) => NotarizeHttpResponse.From(result, result.Documents[0], explorerUrl),
+            blockchainOptions.Value,
+            logger);
+    }
+
+    /// <summary>
+    /// Difesa anti-draining: la verifica anti-bot avviene PRIMA di ogni
+    /// validazione di dominio e di ogni interazione con la blockchain.
+    /// </summary>
+    private async Task<IActionResult?> RejectUnverifiedAsync(
+        HttpRequest request,
+        string? turnstileToken,
+        CancellationToken cancellationToken)
+    {
+        var clientIp = ClientIpResolver.Resolve(request.HttpContext);
+        if (await turnstileValidator.ValidateAsync(turnstileToken ?? string.Empty, clientIp, cancellationToken))
+        {
+            return null;
+        }
+
+        logger.LogWarning(
+            "DemoNotarize bloccata: verifica Turnstile fallita per IP {ClientIp}", clientIp);
+        return Error(StatusCodes.Status403Forbidden,
+            "Verifica anti-bot fallita. Aggiorna la pagina e riprova.");
+    }
+}

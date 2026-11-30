@@ -22,6 +22,24 @@ public sealed record NotarizeHttpRequest
     /// <summary>Chain ID EIP-155 della rete EVM di destinazione (obbligatorio, es. 11155111).</summary>
     [JsonPropertyName("chain_id")]
     public int? ChainId { get; init; }
+}
+
+/// <summary>
+/// Payload di POST /api/v1/demo/notarize: lo stesso di /api/v1/notarize, più il
+/// token Turnstile del widget della web app.
+/// </summary>
+public sealed record DemoNotarizeHttpRequest
+{
+    [JsonPropertyName("document_id")]
+    public string? DocumentId { get; init; }
+
+    /// <summary>Digest di 32 byte, in esadecimale o Base64 come in <see cref="NotarizeHttpRequest.DocumentHash"/>.</summary>
+    [JsonPropertyName("document_hash")]
+    public string? DocumentHash { get; init; }
+
+    /// <summary>Chain ID EIP-155 di una rete di test configurata (obbligatorio, es. 11155111).</summary>
+    [JsonPropertyName("chain_id")]
+    public int? ChainId { get; init; }
 
     /// <summary>Token Cloudflare Turnstile emesso dal widget (obbligatorio, verificato server-side).</summary>
     [JsonPropertyName("turnstile_token")]
@@ -40,10 +58,6 @@ public sealed record NotarizeBatchHttpRequest
     /// <summary>Chain ID EIP-155 della rete EVM di destinazione (obbligatorio, es. 11155111).</summary>
     [JsonPropertyName("chain_id")]
     public int? ChainId { get; init; }
-
-    /// <summary>Token Cloudflare Turnstile emesso dal widget (obbligatorio, verificato server-side).</summary>
-    [JsonPropertyName("turnstile_token")]
-    public string? TurnstileToken { get; init; }
 }
 
 /// <summary>Un documento di POST /api/v1/notarize/batch.</summary>

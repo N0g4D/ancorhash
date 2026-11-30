@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Ancorhash.Api.Functions;
+using Ancorhash.Api.Http;
 using Ancorhash.Core.Abstractions;
 using Ancorhash.Core.Models;
 using Ancorhash.Core.Services;
@@ -13,6 +14,7 @@ using Ancorhash.Infrastructure.Blockchain;
 using Ancorhash.Infrastructure.Blockchain.Registry;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Nethereum.JsonRpc.Client;
@@ -158,16 +160,37 @@ public sealed partial class AnvilFixture : IAsyncLifetime
             NullLogger<NethereumBlockchainRelayer>.Instance);
     }
 
-    /// <summary>Le Function di notarizzazione sopra un relayer reale, come nell'host.</summary>
-    public NotarizeFunction CreateNotarizeFunction(NethereumBlockchainRelayer relayer) => new(
+    /// <summary>
+    /// Le Function delle integrazioni sopra un relayer reale, come nell'host: vogliono
+    /// la chiave API <see cref="TestApiKeys.Key"/> nell'header X-Api-Key.
+    /// </summary>
+    public NotarizeFunction CreateNotarizeFunction(NethereumBlockchainRelayer relayer)
+    {
+        var apiKeyOptions = TestApiKeys.Options();
+        return new(
+            new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
+            TestApiKeys.Validator(apiKeyOptions),
+            new FixedWindowRateLimiter(new MemoryCache(new MemoryCacheOptions()), TimeProvider.System),
+            apiKeyOptions,
+            FunctionOptions(isTestnet: true),
+            NullLogger<NotarizeFunction>.Instance);
+    }
+
+    /// <summary>
+    /// La Function della demo sopra un relayer reale, con il Turnstile finto: con
+    /// <paramref name="isTestnet"/> false anvil figura come una rete che non è di test.
+    /// </summary>
+    public DemoNotarizeFunction CreateDemoNotarizeFunction(NethereumBlockchainRelayer relayer, bool isTestnet = true) => new(
         new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
         new FakeTurnstileValidator(),
-        Options.Create(new BlockchainOptions
-        {
-            RegistryAddress = RegistryAddress,
-            Networks = { [ChainId] = new NetworkConfig { RpcUrl = RpcUrl } },
-        }),
-        NullLogger<NotarizeFunction>.Instance);
+        FunctionOptions(isTestnet),
+        NullLogger<DemoNotarizeFunction>.Instance);
+
+    private IOptions<BlockchainOptions> FunctionOptions(bool isTestnet) => Options.Create(new BlockchainOptions
+    {
+        RegistryAddress = RegistryAddress,
+        Networks = { [ChainId] = new NetworkConfig { RpcUrl = RpcUrl, IsTestnet = isTestnet } },
+    });
 
     /// <summary><c>anchoredAt(digest, anchorer)</c> letto direttamente dal registry.</summary>
     public async Task<long> GetAnchoredAtAsync(Digest digest, string anchorer)
