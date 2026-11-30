@@ -99,9 +99,13 @@ export async function notarize(
   return parseOrThrow<NotarizeResponse>(response)
 }
 
-/** Reti EVM configurate sul relayer (solo chain_id e nome, mai RPC URL). */
+/**
+ * Reti su cui la demo può ancorare: solo quelle di test, quindi sempre gratuite
+ * (solo chain_id e nome, mai RPC URL). L'elenco di tutte le reti con le stime
+ * di costo, /api/v1/chains, è delle integrazioni e vuole una chiave API.
+ */
 export async function getChains(): Promise<Chain[]> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/chains`)
+  const response = await fetch(`${API_BASE_URL}/api/v1/demo/chains`)
   const body = await parseOrThrow<ChainsResponse>(response)
   return body.chains
 }

@@ -190,7 +190,7 @@ Create a `.env` file for the Turnstile public test key:
 ~~~env
 VITE_TURNSTILE_SITEKEY="1x00000000000000000000AA"
 ~~~
-The web app anchors through the public demo endpoint, `/api/v1/demo/notarize`, which needs no API key and accepts only test networks. Start the Vite development server:
+The web app uses the public demo endpoints, which need no API key and offer only test networks: it loads the networks from `/api/v1/demo/chains` and anchors through `/api/v1/demo/notarize`. Start the Vite development server:
 ~~~bash
 npm run dev
 ~~~
@@ -247,9 +247,11 @@ There are two ways in: the API for integrations, which needs an API key, and the
 |---|---|---|---|
 | `POST /api/v1/notarize` | Bots, RPA flows, agents | `X-Api-Key` header | Every configured network |
 | `POST /api/v1/notarize/batch` | The same, 1 to 100 digests in one transaction | `X-Api-Key` header | Every configured network |
+| `GET /api/v1/chains` | The same: the networks to anchor on, with the estimated cost of a record | `X-Api-Key` header | Every configured network |
 | `POST /api/v1/demo/notarize` | The demo web app, one digest at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) |
+| `GET /api/v1/demo/chains` | The demo web app: the networks it can anchor on | None | Test networks only (`IsTestnet` true) |
 
-All of them take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected.
+The `notarize` endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected.
 
 - `POST /api/v1/notarize`: `document_id`, `document_hash`, `chain_id`.
 - `POST /api/v1/notarize/batch`: `items` (1 to 100 of `{document_id, document_hash}`) and `chain_id`, anchored with one transaction. The response holds one entry per item, in the same order.
@@ -283,6 +285,17 @@ Each entry is a self-contained receipt:
 Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 200 with the original `anchored_at`, `tx_hash: null` and `already_anchored: true`, and costs no transaction, so retrying a request is always safe. When the transaction is sent but its receipt does not arrive within `Blockchain:ReceiptTimeoutSeconds` (90 by default), the response is HTTP 202 with `status: "pending"`, the `tx_hash` and `anchored_at: null`. Sending the same request again once that transaction is mined returns the time. A retry while it is still pending returns HTTP 202 with the same `tx_hash` and sends nothing: each instance remembers its pending transactions for 10 minutes, so a transaction dropped from the mempool does not block the digest for longer. With several instances, a retry can at worst send one more transaction, which anchors nothing new. An invalid digest is HTTP 400.
 
 A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTTP 429 with a `Retry-After` header. On the demo, a failed Turnstile check is HTTP 403, and a network that is not a test network is HTTP 400.
+
+`GET /api/v1/chains` lists the networks that `chain_id` can take, in order of name, each with the estimated cost of one record in USD. The estimate is 0 on a test network, where `is_free` is true; on any other network a 0 means that the estimate was not available. `GET /api/v1/demo/chains` answers in the same shape with the test networks only, read from the configuration:
+
+~~~json
+{
+  "status": "success",
+  "chains": [
+    { "chain_id": 11155111, "name": "Ethereum Sepolia", "estimated_cost_usd": 0, "is_free": true }
+  ]
+}
+~~~
 
 Anyone can verify a receipt without trusting Ancorhash: `anchoredAt(digest, anchorer)` on the registry returns `anchored_at_unix`.
 
@@ -323,7 +336,7 @@ An integration sends its key in the `X-Api-Key` header. The API never stores a k
 
 Several keys go in the same value, separated by commas: `"<hash-1>,<hash-2>"`. That is also how to rotate a key: add the hash of the new one, move the client to the new key, then remove the old hash. The API refuses to start without at least one hash, or with an entry that is not 64 hex characters; the error names the entry by its position, never by its value.
 
-Each key may send 60 requests per minute; `Api__RequestsPerMinutePerKey` changes the limit. The logs never contain a key, not even in part: they name a key by the first 8 characters of its hash, the same characters that start its entry in `Api:KeyHashes`.
+Each key may send 60 requests per minute, counted together on all the endpoints that take a key; `Api__RequestsPerMinutePerKey` changes the limit. The logs never contain a key, not even in part: they name a key by the first 8 characters of its hash, the same characters that start its entry in `Api:KeyHashes`.
 
 ---
 
@@ -331,14 +344,18 @@ Each key may send 60 requests per minute; `Api__RequestsPerMinutePerKey` changes
 
 Since Ancorhash pays the transaction fees, every endpoint that anchors can spend the relayer's funds. The two ways in are protected differently.
 
-The API for integrations, `/api/v1/notarize` and `/api/v1/notarize/batch`:
+The API for integrations, `/api/v1/notarize`, `/api/v1/notarize/batch` and `/api/v1/chains`:
 1. **API keys:** Every request needs a valid `X-Api-Key` (HTTP 401), checked before the body is read. The API stores only the SHA-256 of each key, compares hashes in constant time, and never logs a key, not even in part: only an identifier taken from its hash. See [API keys](#api-keys).
-2. **Rate limiting per key:** 60 requests per minute per key by default (HTTP 429 with `Retry-After`). Requests without a valid key do not count against any key. The counters live in memory, so the limit applies per instance: acceptable on a test network, to revisit before mainnet.
+2. **Rate limiting per key:** 60 requests per minute per key by default, counted together on the three endpoints (HTTP 429 with `Retry-After`). Requests without a valid key do not count against any key. The counters live in memory, so the limit applies per instance: acceptable on a test network, to revisit before mainnet.
 
-The public demo, `/api/v1/demo/notarize`, has no API key, because a key in the web app's bundle would be public:
+`/api/v1/chains` anchors nothing, but its estimates call the nodes and a price oracle, so it takes the same key and the same limit.
+
+The public demo has no API key, because a key in the web app's bundle would be public. Anchoring through it, `/api/v1/demo/notarize`, is protected by:
 1. **IP Rate Limiting:** 5 requests per minute per IP, enforced in a middleware before the function runs (HTTP 429 with `Retry-After`), so before any call to Cloudflare or to a node.
 2. **Cloudflare Turnstile:** Blocks headless browsers and automated scripts via cryptographic challenges (HTTP 403). The token is verified before the digest and the network are, and before any call to a node.
 3. **Test networks only:** One digest per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
+
+`/api/v1/demo/chains` is open to anyone, with no Turnstile and no rate limit: it reads the configuration, calls neither the relayer nor a node, and returns only the ids and names of the test networks.
 
 On both, any failure in the RPC nodes or pricing oracles is caught, logged via OpenTelemetry, and handled gracefully without crashing the host process.
 

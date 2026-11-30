@@ -1,5 +1,9 @@
+using Ancorhash.Api.Http;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Infrastructure.Security;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Ancorhash.Tests.Fakes;
@@ -32,4 +36,18 @@ internal static class TestApiKeys
 
     public static Sha256ApiKeyValidator Validator(IOptions<ApiKeyOptions>? options = null) =>
         new(options ?? Options());
+
+    /// <summary>
+    /// Il controllo degli endpoint delle integrazioni con queste chiavi e contatori
+    /// suoi: le Function che ricevono la stessa istanza condividono il limite.
+    /// </summary>
+    public static ApiKeyGate Gate(int requestsPerMinutePerKey = 60, ILogger<ApiKeyGate>? logger = null)
+    {
+        var options = Options(requestsPerMinutePerKey);
+        return new ApiKeyGate(
+            Validator(options),
+            new FixedWindowRateLimiter(new MemoryCache(new MemoryCacheOptions()), TimeProvider.System),
+            options,
+            logger ?? NullLogger<ApiKeyGate>.Instance);
+    }
 }

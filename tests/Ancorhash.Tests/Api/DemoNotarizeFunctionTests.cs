@@ -135,8 +135,9 @@ public sealed class DemoNotarizeFunctionTests
     [InlineData("/api/v1/notarize", false)]
     [InlineData("/api/v1/notarize/batch", false)]
     [InlineData("/api/v1/demo/notarizes", false)]
+    [InlineData("/api/v1/demo/chains", false)]
     [InlineData("/api/v1/chains", false)]
-    public void TheIpRateLimit_CoversTheDemoOnly(string path, bool limited)
+    public void TheIpRateLimit_CoversTheAnchoringOfTheDemoOnly(string path, bool limited)
     {
         Assert.Equal(limited, RateLimitingMiddleware.AppliesTo(new PathString(path)));
     }

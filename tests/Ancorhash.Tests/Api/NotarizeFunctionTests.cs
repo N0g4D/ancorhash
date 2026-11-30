@@ -7,7 +7,6 @@ using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using static Ancorhash.Tests.TestVectors;
 
@@ -16,8 +15,9 @@ namespace Ancorhash.Tests.Api;
 /// <summary>
 /// Mapping HTTP di /notarize e /notarize/batch, gli endpoint delle integrazioni,
 /// con il servizio reale e un relayer finto che segue le regole del registry: la
-/// chiave API e il suo rate limit, poi le ricevute. Le risposte sono serializzate
-/// come nell'host (System.Text.Json, default web), per verificare il JSON esposto.
+/// chiave API e il suo rate limit (il controllo comune, <see cref="ApiKeyGate"/>),
+/// poi le ricevute. Le risposte sono serializzate come nell'host (System.Text.Json,
+/// default web), per verificare il JSON esposto.
 /// </summary>
 public sealed class NotarizeFunctionTests
 {
@@ -319,13 +319,10 @@ public sealed class NotarizeFunctionTests
                 },
             },
         });
-        var apiKeyOptions = TestApiKeys.Options(requestsPerMinutePerKey);
 
         return new NotarizeFunction(
             new NotarizationService(_relayer, _logs.For<NotarizationService>()),
-            TestApiKeys.Validator(apiKeyOptions),
-            new FixedWindowRateLimiter(new MemoryCache(new MemoryCacheOptions()), TimeProvider.System),
-            apiKeyOptions,
+            TestApiKeys.Gate(requestsPerMinutePerKey, _logs.For<ApiKeyGate>()),
             options,
             _logs.For<NotarizeFunction>());
     }

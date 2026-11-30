@@ -31,6 +31,12 @@ internal sealed class FakeRegistryRelayer : IBlockchainRelayer
 
     public List<IReadOnlyList<Digest>> Calls { get; } = [];
 
+    /// <summary>Costo stimato per chain: di default 0, come su una testnet. Può lanciare.</summary>
+    public Func<int, decimal> EstimateCost { get; set; } = _ => 0m;
+
+    /// <summary>Le chain di cui è stata chiesta la stima, nell'ordine delle richieste.</summary>
+    public List<int> EstimatedChains { get; } = [];
+
     public static string TransactionHash(int number) => "0x" + number.ToString("x64");
 
     public Task<AnchoringOutcome> AnchorAsync(
@@ -83,6 +89,16 @@ internal sealed class FakeRegistryRelayer : IBlockchainRelayer
         return Task.FromResult(new AnchoringOutcome(chainId, Registry, Anchorer, results));
     }
 
-    public Task<decimal> EstimateFiatCostAsync(int chainId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(0m);
+    public Task<decimal> EstimateFiatCostAsync(int chainId, CancellationToken cancellationToken = default)
+    {
+        EstimatedChains.Add(chainId);
+        try
+        {
+            return Task.FromResult(EstimateCost(chainId));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromException<decimal>(ex);
+        }
+    }
 }

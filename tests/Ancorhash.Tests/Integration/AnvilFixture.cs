@@ -6,7 +6,6 @@ using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 using Ancorhash.Api.Functions;
-using Ancorhash.Api.Http;
 using Ancorhash.Core.Abstractions;
 using Ancorhash.Core.Models;
 using Ancorhash.Core.Services;
@@ -14,7 +13,6 @@ using Ancorhash.Infrastructure.Blockchain;
 using Ancorhash.Infrastructure.Blockchain.Registry;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Nethereum.JsonRpc.Client;
@@ -164,17 +162,11 @@ public sealed partial class AnvilFixture : IAsyncLifetime
     /// Le Function delle integrazioni sopra un relayer reale, come nell'host: vogliono
     /// la chiave API <see cref="TestApiKeys.Key"/> nell'header X-Api-Key.
     /// </summary>
-    public NotarizeFunction CreateNotarizeFunction(NethereumBlockchainRelayer relayer)
-    {
-        var apiKeyOptions = TestApiKeys.Options();
-        return new(
-            new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
-            TestApiKeys.Validator(apiKeyOptions),
-            new FixedWindowRateLimiter(new MemoryCache(new MemoryCacheOptions()), TimeProvider.System),
-            apiKeyOptions,
-            FunctionOptions(isTestnet: true),
-            NullLogger<NotarizeFunction>.Instance);
-    }
+    public NotarizeFunction CreateNotarizeFunction(NethereumBlockchainRelayer relayer) => new(
+        new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
+        TestApiKeys.Gate(),
+        FunctionOptions(isTestnet: true),
+        NullLogger<NotarizeFunction>.Instance);
 
     /// <summary>
     /// La Function della demo sopra un relayer reale, con il Turnstile finto: con

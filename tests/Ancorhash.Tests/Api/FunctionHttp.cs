@@ -20,7 +20,7 @@ internal static class FunctionHttp
         PostRawAsync(function, JsonSerializer.Serialize(payload), "application/json", headers);
 
     /// <param name="headers">Header della richiesta; lo stesso nome può comparire più volte.</param>
-    public static async Task<FunctionResponse> PostRawAsync(
+    public static Task<FunctionResponse> PostRawAsync(
         Func<HttpRequest, CancellationToken, Task<IActionResult>> function,
         string body,
         string contentType,
@@ -30,6 +30,24 @@ internal static class FunctionHttp
         context.Request.Method = HttpMethods.Post;
         context.Request.ContentType = contentType;
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        return InvokeAsync(function, context, headers);
+    }
+
+    /// <summary>Una richiesta GET, senza body.</summary>
+    public static Task<FunctionResponse> GetAsync(
+        Func<HttpRequest, CancellationToken, Task<IActionResult>> function,
+        params (string Name, string Value)[] headers)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Method = HttpMethods.Get;
+        return InvokeAsync(function, context, headers);
+    }
+
+    private static async Task<FunctionResponse> InvokeAsync(
+        Func<HttpRequest, CancellationToken, Task<IActionResult>> function,
+        DefaultHttpContext context,
+        (string Name, string Value)[] headers)
+    {
         foreach (var (name, value) in headers)
         {
             context.Request.Headers.Append(name, value);
