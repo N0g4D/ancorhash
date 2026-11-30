@@ -19,6 +19,7 @@ namespace Ancorhash.Api.Http;
 public sealed class ApiKeyGate(
     IApiKeyValidator apiKeyValidator,
     FixedWindowRateLimiter rateLimiter,
+    ClientIpResolver clientIpResolver,
     IOptions<ApiKeyOptions> apiKeyOptions,
     ILogger<ApiKeyGate> logger)
 {
@@ -48,7 +49,7 @@ public sealed class ApiKeyGate(
                 "{Operation} rifiutata: chiave API {Reason} dall'IP {ClientIp}",
                 operation,
                 presented.Count == 0 ? "mancante" : "non valida",
-                ClientIpResolver.Resolve(request.HttpContext));
+                clientIpResolver.Resolve(request.HttpContext).ToString());
             return Error(StatusCodes.Status401Unauthorized,
                 $"Chiave API mancante o non valida: inviarla nell'header {HeaderName}.");
         }

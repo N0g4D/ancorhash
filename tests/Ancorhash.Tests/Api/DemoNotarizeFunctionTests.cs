@@ -20,6 +20,8 @@ public sealed class DemoNotarizeFunctionTests
     private const int Mainnet = 1;
 
     private readonly FakeRegistryRelayer _relayer = new();
+    private readonly FakeTurnstileValidator _turnstile = new();
+    private readonly LogRecorder _logs = new();
     private readonly DemoNotarizeFunction _function;
 
     public DemoNotarizeFunctionTests()
@@ -41,9 +43,10 @@ public sealed class DemoNotarizeFunctionTests
 
         _function = new DemoNotarizeFunction(
             new NotarizationService(_relayer, NullLogger<NotarizationService>.Instance),
-            new FakeTurnstileValidator(),
+            _turnstile,
+            TestClientIp.Resolver(),
             options,
-            NullLogger<DemoNotarizeFunction>.Instance);
+            _logs.For<DemoNotarizeFunction>());
     }
 
     [Fact]
@@ -96,6 +99,27 @@ public sealed class DemoNotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status403Forbidden, status);
         Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task TurnstileAndTheLog_GetTheFullAddressOfTheClient_FromTheTrustedEndOfForwardedFor()
+    {
+        // Il primo valore lo scrive chi chiama; l'ultimo lo aggiunge il proxy, con la porta.
+        var forwardedFor = ("X-Forwarded-For", "9.9.9.9, [2001:db8:1:2:aaaa:bbbb:cccc:dddd]:51234");
+        var forged = new { document_id = "a.pdf", document_hash = AncorhashHex, chain_id = Sepolia, turnstile_token = "forged" };
+
+        await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, Sepolia), forwardedFor);
+        await FunctionHttp.PostJsonAsync(_function.RunAsync, forged, forwardedFor);
+        // Senza header e senza un indirizzo della connessione, come qui nei test: nessun IP.
+        await FunctionHttp.PostJsonAsync(_function.RunAsync, forged);
+
+        // L'indirizzo completo, non il /64 su cui si conta il limite.
+        Assert.Equal(
+            ["2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2:aaaa:bbbb:cccc:dddd", null],
+            _turnstile.RemoteIps);
+        Assert.Contains("per IP 2001:db8:1:2:aaaa:bbbb:cccc:dddd", _logs.Text);
+        Assert.Contains("per IP unknown", _logs.Text);
+        Assert.DoesNotContain("9.9.9.9", _logs.Text);
     }
 
     [Fact]

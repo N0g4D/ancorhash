@@ -12,12 +12,15 @@ namespace Ancorhash.Api.Middleware;
 /// Rate limiting per IP sulla demo pubblica, /api/v1/demo/notarize (finestra
 /// fissa: max 5 richieste al minuto). Difesa anti-draining del relayer: il limite
 /// scatta PRIMA che la function venga eseguita, quindi prima di qualsiasi
-/// chiamata a Cloudflare o al nodo RPC. Gli endpoint delle integrazioni hanno
-/// invece un limite per chiave API, in <see cref="ApiKeyGate"/>; /api/v1/demo/chains
-/// non ne ha, perché legge solo la configurazione.
+/// chiamata a Cloudflare o al nodo RPC. L'indirizzo è quello che dà
+/// <see cref="ClientIpResolver"/>, dal fondo di X-Forwarded-For, e un IPv6 conta per
+/// il suo /64 (<see cref="ClientAddress.Partition"/>). Gli endpoint delle integrazioni
+/// hanno invece un limite per chiave API, in <see cref="ApiKeyGate"/>;
+/// /api/v1/demo/chains non ne ha, perché legge solo la configurazione.
 /// </summary>
 public sealed class RateLimitingMiddleware(
     FixedWindowRateLimiter rateLimiter,
+    ClientIpResolver clientIpResolver,
     ILogger<RateLimitingMiddleware> logger) : IFunctionsWorkerMiddleware
 {
     private const int MaxRequestsPerWindow = 5;
@@ -36,12 +39,13 @@ public sealed class RateLimitingMiddleware(
             return;
         }
 
-        var clientIp = ClientIpResolver.Resolve(httpContext);
-        if (!rateLimiter.TryAcquire($"demo-ip:{clientIp}", MaxRequestsPerWindow, Window, out var retryAfter))
+        var client = clientIpResolver.Resolve(httpContext);
+        if (!rateLimiter.TryAcquire($"demo-ip:{client.Partition}", MaxRequestsPerWindow, Window, out var retryAfter))
         {
+            // Nel log l'indirizzo completo, non la partizione: serve a riconoscere il client.
             logger.LogWarning(
                 "Rate limit superato sulla demo per IP {ClientIp} ({MaxRequests} req/{WindowSeconds}s)",
-                clientIp, MaxRequestsPerWindow, Window.TotalSeconds);
+                client.ToString(), MaxRequestsPerWindow, Window.TotalSeconds);
             httpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
             httpContext.Response.Headers.RetryAfter = FixedWindowRateLimiter.ToRetryAfterHeader(retryAfter);
             await httpContext.Response.WriteAsJsonAsync(

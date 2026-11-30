@@ -47,6 +47,7 @@ internal static class TestApiKeys
         return new ApiKeyGate(
             Validator(options),
             new FixedWindowRateLimiter(new MemoryCache(new MemoryCacheOptions()), TimeProvider.System),
+            TestClientIp.Resolver(),
             options,
             logger ?? NullLogger<ApiKeyGate>.Instance);
     }

@@ -7,8 +7,14 @@ internal sealed class FakeTurnstileValidator : ITurnstileValidator
 {
     public const string ValidToken = "turnstile-ok";
 
-    public Task<bool> ValidateAsync(string token, string? remoteIp, CancellationToken cancellationToken = default) =>
-        Task.FromResult(token == ValidToken);
+    /// <summary>L'indirizzo del client ricevuto a ogni verifica (null se non era noto).</summary>
+    public List<string?> RemoteIps { get; } = [];
+
+    public Task<bool> ValidateAsync(string token, string? remoteIp, CancellationToken cancellationToken = default)
+    {
+        RemoteIps.Add(remoteIp);
+        return Task.FromResult(token == ValidToken);
+    }
 }
 
 /// <summary>Oracolo prezzi finto con un prezzo fisso (null = non disponibile).</summary>

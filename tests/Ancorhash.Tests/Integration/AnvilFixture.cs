@@ -175,6 +175,7 @@ public sealed partial class AnvilFixture : IAsyncLifetime
     public DemoNotarizeFunction CreateDemoNotarizeFunction(NethereumBlockchainRelayer relayer, bool isTestnet = true) => new(
         new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
         new FakeTurnstileValidator(),
+        TestClientIp.Resolver(),
         FunctionOptions(isTestnet),
         NullLogger<DemoNotarizeFunction>.Instance);
 

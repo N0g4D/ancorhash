@@ -49,6 +49,8 @@ builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<FixedWindowRateLimiter>();
 // Chiave API e limite per chiave: lo stesso controllo per ogni endpoint delle integrazioni.
 builder.Services.AddSingleton<ApiKeyGate>();
+// Indirizzo del client dietro i proxy: dal fondo di X-Forwarded-For (Demo:TrustedProxyCount).
+builder.Services.AddSingleton<ClientIpResolver>();
 
 builder.Services
     .AddAncorhashCore()

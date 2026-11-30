@@ -70,6 +70,12 @@ public static class DependencyInjection
             ServiceDescriptor.Singleton<IValidateOptions<ApiKeyOptions>, ApiKeyOptionsValidator>());
         services.AddSingleton<IApiKeyValidator, Sha256ApiKeyValidator>();
 
+        // Demo pubblica: quanti proxy ci sono davanti all'app, per l'indirizzo del client.
+        services.AddOptions<DemoOptions>()
+            .Bind(configuration.GetSection(DemoOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         // Oracolo prezzi: HttpClient nominato (safe per il consumo da singleton)
         // + IMemoryCache condiviso con il rate limiter.
         services.AddMemoryCache();

@@ -25,6 +25,7 @@ namespace Ancorhash.Api.Functions;
 public sealed class DemoNotarizeFunction(
     INotarizationService notarizationService,
     ITurnstileValidator turnstileValidator,
+    ClientIpResolver clientIpResolver,
     IOptions<BlockchainOptions> blockchainOptions,
     ILogger<DemoNotarizeFunction> logger)
 {
@@ -76,21 +77,22 @@ public sealed class DemoNotarizeFunction(
 
     /// <summary>
     /// Difesa anti-draining: la verifica anti-bot avviene PRIMA di ogni
-    /// validazione di dominio e di ogni interazione con la blockchain.
+    /// validazione di dominio e di ogni interazione con la blockchain. A Turnstile
+    /// va l'indirizzo completo del client, se si conosce.
     /// </summary>
     private async Task<IActionResult?> RejectUnverifiedAsync(
         HttpRequest request,
         string? turnstileToken,
         CancellationToken cancellationToken)
     {
-        var clientIp = ClientIpResolver.Resolve(request.HttpContext);
-        if (await turnstileValidator.ValidateAsync(turnstileToken ?? string.Empty, clientIp, cancellationToken))
+        var client = clientIpResolver.Resolve(request.HttpContext);
+        if (await turnstileValidator.ValidateAsync(turnstileToken ?? string.Empty, client.Address, cancellationToken))
         {
             return null;
         }
 
         logger.LogWarning(
-            "DemoNotarize bloccata: verifica Turnstile fallita per IP {ClientIp}", clientIp);
+            "DemoNotarize bloccata: verifica Turnstile fallita per IP {ClientIp}", client.ToString());
         return Error(StatusCodes.Status403Forbidden,
             "Verifica anti-bot fallita. Aggiorna la pagina e riprova.");
     }
