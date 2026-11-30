@@ -106,7 +106,8 @@ Automate as the first client.
 - [x] `AncorhashRegistry` on Ethereum Sepolia, with verified source
 - [x] Idempotent anchoring through the registry
 - [x] Relayer key in Azure Key Vault
-- [x] A public demo, separate from the API keys for integrations
+- [x] API keys for integrations, and a demo endpoint limited to test networks
+- [ ] The demo online at ancorhash.io
 - [ ] Runs: many outputs in one record, with a receipt for each output
 - [ ] A page to verify a file and its receipt
 - [ ] A Power Automate Desktop subflow

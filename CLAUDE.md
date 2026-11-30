@@ -50,6 +50,9 @@ holds the output can check it later without trusting Ancorhash.
    success that returns the original time, never an error.
 6. The `ethrome-2026` branch is frozen. Never merge it, and bring code over
    from it only when asked to.
+7. Secrets never reach the logs, not even in part: API keys, tokens, private
+   keys, connection strings. To tell API keys apart, log the identifier taken
+   from their hash.
 
 ## Conventions
 
