@@ -4,10 +4,16 @@ const API_BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
   'http://localhost:7071'
 
-export interface NotarizeRequest {
+/**
+ * Richiesta alla demo pubblica: un digest, solo su reti di test, con il token
+ * Turnstile. Le integrazioni usano /api/v1/notarize con una chiave API, che
+ * non può stare nel bundle del browser.
+ */
+export interface DemoNotarizeRequest {
   document_id: string
   /** SHA-256 del file: 64 caratteri hex (con o senza 0x) oppure Base64. */
   document_hash: string
+  /** Chain ID di una rete di test configurata sul backend. */
   chain_id: number
   turnstile_token: string
 }
@@ -83,9 +89,9 @@ async function parseOrThrow<T>(response: Response): Promise<T> {
 }
 
 export async function notarize(
-  payload: NotarizeRequest,
+  payload: DemoNotarizeRequest,
 ): Promise<NotarizeResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/notarize`, {
+  const response = await fetch(`${API_BASE_URL}/api/v1/demo/notarize`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -93,9 +99,13 @@ export async function notarize(
   return parseOrThrow<NotarizeResponse>(response)
 }
 
-/** Reti EVM configurate sul relayer (solo chain_id e nome, mai RPC URL). */
+/**
+ * Reti su cui la demo può ancorare: solo quelle di test, quindi sempre gratuite
+ * (solo chain_id e nome, mai RPC URL). L'elenco di tutte le reti con le stime
+ * di costo, /api/v1/chains, è delle integrazioni e vuole una chiave API.
+ */
 export async function getChains(): Promise<Chain[]> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/chains`)
+  const response = await fetch(`${API_BASE_URL}/api/v1/demo/chains`)
   const body = await parseOrThrow<ChainsResponse>(response)
   return body.chains
 }

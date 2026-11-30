@@ -29,16 +29,15 @@ public sealed class PendingAnchoringTests(AnvilFixture anvil)
             document_id = "report.pdf",
             document_hash = RandomDigest().ToString(),
             chain_id = ChainId,
-            turnstile_token = FakeTurnstileValidator.ValidToken,
         };
         var nonceBefore = await anvil.GetNonceAsync(anvil.RelayerAddress);
 
-        (int Status, System.Text.Json.JsonElement Body) first, second;
+        FunctionResponse first, second;
         await anvil.SetAutomineAsync(false);
         try
         {
-            first = await FunctionHttp.PostJsonAsync(function.RunAsync, payload);
-            second = await FunctionHttp.PostJsonAsync(function.RunAsync, payload);
+            first = await FunctionHttp.PostJsonAsync(function.RunAsync, payload, TestApiKeys.Header);
+            second = await FunctionHttp.PostJsonAsync(function.RunAsync, payload, TestApiKeys.Header);
 
             // Il nonce "pending" conta anche le transazioni in mempool: una sola.
             Assert.Equal(nonceBefore + 1, await anvil.GetNonceAsync(anvil.RelayerAddress));
@@ -54,7 +53,7 @@ public sealed class PendingAnchoringTests(AnvilFixture anvil)
         Assert.Equal("pending", second.Body.GetProperty("status").GetString());
         Assert.Equal(first.Body.GetProperty("tx_hash").GetString(), second.Body.GetProperty("tx_hash").GetString());
 
-        var afterMining = await FunctionHttp.PostJsonAsync(function.RunAsync, payload);
+        var afterMining = await FunctionHttp.PostJsonAsync(function.RunAsync, payload, TestApiKeys.Header);
 
         Assert.Equal(StatusCodes.Status200OK, afterMining.Status);
         Assert.True(afterMining.Body.GetProperty("already_anchored").GetBoolean());

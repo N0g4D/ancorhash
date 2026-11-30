@@ -31,7 +31,8 @@ digest does.
 
 1. The bot computes the SHA-256 of an output where it runs: in a script, in
    the browser, or in a Power Automate Desktop flow with *Hash from file*.
-2. It sends the digest, never the file, to the Ancorhash API.
+2. It sends the digest, never the file, to the Ancorhash API, with its API
+   key.
 3. Ancorhash records the digest on `AncorhashRegistry`, a contract with no
    owner and no upgrade path, and returns a receipt: the time of the record,
    the transaction and the address it is recorded under.
@@ -105,7 +106,8 @@ Automate as the first client.
 - [x] `AncorhashRegistry` on Ethereum Sepolia, with verified source
 - [x] Idempotent anchoring through the registry
 - [x] Relayer key in Azure Key Vault
-- [ ] A public demo, separate from the API keys for integrations
+- [x] API keys for integrations, and a demo endpoint limited to test networks
+- [ ] The demo online at ancorhash.io
 - [ ] Runs: many outputs in one record, with a receipt for each output
 - [ ] A page to verify a file and its receipt
 - [ ] A Power Automate Desktop subflow
@@ -148,7 +150,7 @@ Navigate to the API project and restore dependencies:
 cd src/Ancorhash.Api
 dotnet restore
 ~~~
-Create a `local.settings.json` file with standard RPC URLs, the address of `AncorhashRegistry` and the relayer key. The registry has the same address on every chain: `script/DeployRegistry.s.sol` prints it (see `src/Ancorhash.Contracts/README.md`), and the API refuses to start without a checksummed address. The relayer signs with a secp256k1 key in Azure Key Vault (see [Relayer key in Azure Key Vault](#relayer-key-in-azure-key-vault)): locally, `DefaultAzureCredential` uses your `az login`, and your account needs the same role on the key as the Function App:
+Create a `local.settings.json` file with standard RPC URLs, the address of `AncorhashRegistry`, the relayer key and the hash of at least one API key (see [API keys](#api-keys): the API refuses to start without one). The registry has the same address on every chain: `script/DeployRegistry.s.sol` prints it (see `src/Ancorhash.Contracts/README.md`), and the API refuses to start without a checksummed address. The relayer signs with a secp256k1 key in Azure Key Vault (see [Relayer key in Azure Key Vault](#relayer-key-in-azure-key-vault)): locally, `DefaultAzureCredential` uses your `az login`, and your account needs the same role on the key as the Function App:
 ~~~json
 {
   "IsEncrypted": false,
@@ -158,6 +160,7 @@ Create a `local.settings.json` file with standard RPC URLs, the address of `Anco
     "Blockchain__Relayer__KeyVaultUri": "https://YOUR-VAULT.vault.azure.net/",
     "Blockchain__Relayer__KeyName": "ancorhash-relayer",
     "Turnstile__SecretKey": "1x0000000000000000000000000000000AA",
+    "Api__KeyHashes": "SHA-256_OF_YOUR_API_KEY",
     "Blockchain__RegistryAddress": "0xYOUR_REGISTRY_ADDRESS",
     "Blockchain__Networks__11155111__RpcUrl": "https://sepolia.infura.io/v3/...",
     "Blockchain__Networks__11155111__Name": "Ethereum Sepolia",
@@ -188,7 +191,7 @@ Create a `.env` file for the Turnstile public test key:
 ~~~env
 VITE_TURNSTILE_SITEKEY="1x00000000000000000000AA"
 ~~~
-Start the Vite development server:
+The web app uses the public demo endpoints, which need no API key and offer only test networks: it loads the networks from `/api/v1/demo/chains` and anchors through `/api/v1/demo/notarize`. Start the Vite development server:
 ~~~bash
 npm run dev
 ~~~
@@ -239,10 +242,28 @@ Do not create new versions of the key. The relayer always signs with the current
 
 ## Notarization API
 
-Both endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected.
+There are two ways in: the API for integrations, which needs an API key, and the public demo that the web app uses.
+
+| Endpoint | For | Authentication | Networks |
+|---|---|---|---|
+| `POST /api/v1/notarize` | Bots, RPA flows, agents | `X-Api-Key` header | Every configured network |
+| `POST /api/v1/notarize/batch` | The same, 1 to 100 digests in one transaction | `X-Api-Key` header | Every configured network |
+| `GET /api/v1/chains` | The same: the networks to anchor on, with the estimated cost of a record | `X-Api-Key` header | Every configured network |
+| `POST /api/v1/demo/notarize` | The demo web app, one digest at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) |
+| `GET /api/v1/demo/chains` | The demo web app: the networks it can anchor on | None | Test networks only (`IsTestnet` true) |
+
+The `notarize` endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected.
 
 - `POST /api/v1/notarize`: `document_id`, `document_hash`, `chain_id`.
 - `POST /api/v1/notarize/batch`: `items` (1 to 100 of `{document_id, document_hash}`) and `chain_id`, anchored with one transaction. The response holds one entry per item, in the same order.
+- `POST /api/v1/demo/notarize`: `document_id`, `document_hash`, `chain_id` and `turnstile_token`.
+
+~~~bash
+curl -X POST http://localhost:7071/api/v1/notarize \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $API_KEY" \
+  -d '{"document_id": "invoice-42.pdf", "document_hash": "0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1", "chain_id": 11155111}'
+~~~
 
 Each entry is a self-contained receipt:
 
@@ -264,16 +285,82 @@ Each entry is a self-contained receipt:
 
 Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 200 with the original `anchored_at`, `tx_hash: null` and `already_anchored: true`, and costs no transaction, so retrying a request is always safe. When the transaction is sent but its receipt does not arrive within `Blockchain:ReceiptTimeoutSeconds` (90 by default), the response is HTTP 202 with `status: "pending"`, the `tx_hash` and `anchored_at: null`. Sending the same request again once that transaction is mined returns the time. A retry while it is still pending returns HTTP 202 with the same `tx_hash` and sends nothing: each instance remembers its pending transactions for 10 minutes, so a transaction dropped from the mempool does not block the digest for longer. With several instances, a retry can at worst send one more transaction, which anchors nothing new. An invalid digest is HTTP 400.
 
+A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTTP 429 with a `Retry-After` header. On the demo, a failed Turnstile check is HTTP 403, and a network that is not a test network is HTTP 400.
+
+`GET /api/v1/chains` lists the networks that `chain_id` can take, in order of name, each with the estimated cost of one record in USD. The estimate is 0 on a test network, where `is_free` is true; on any other network a 0 means that the estimate was not available. `GET /api/v1/demo/chains` answers in the same shape with the test networks only, read from the configuration:
+
+~~~json
+{
+  "status": "success",
+  "chains": [
+    { "chain_id": 11155111, "name": "Ethereum Sepolia", "estimated_cost_usd": 0, "is_free": true }
+  ]
+}
+~~~
+
 Anyone can verify a receipt without trusting Ancorhash: `anchoredAt(digest, anchorer)` on the registry returns `anchored_at_unix`.
+
+---
+
+## API keys
+
+An integration sends its key in the `X-Api-Key` header. The API never stores a key: its configuration has only the SHA-256 of each one, in `Api:KeyHashes`, and it compares the SHA-256 of the key it receives with those hashes in constant time.
+
+1. Generate a key and its hash. With `openssl` (macOS, Linux, WSL):
+   ~~~bash
+   API_KEY="ahk_$(openssl rand -hex 32)"
+   echo "key:  $API_KEY"
+   echo "hash: $(printf '%s' "$API_KEY" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+   ~~~
+   Or with PowerShell 7.2 or later:
+   ~~~powershell
+   $apiKey = "ahk_" + [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+   $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($apiKey))).ToLower()
+   "key:  $apiKey"; "hash: $hash"
+   ~~~
+   The key is 32 random bytes in hex. The `ahk_` prefix is not required, but it tells a key apart from a hash at a glance. The hash is the SHA-256 of the key exactly as the client sends it, as UTF-8 and with nothing after it: `printf '%s'`, not `echo`, which adds a newline. Hand the key to whoever runs the integration, through a password manager or their own Key Vault, and keep only the hash.
+
+2. Put the hash where the API reads it:
+   - Locally, in `local.settings.json`: `"Api__KeyHashes": "<hash>"`.
+   - In Azure, as the secret `Api--KeyHashes` in the vault whose URL is in the app setting `KeyVault__Uri` (`https://<vault>.vault.azure.net/`). The API loads the secrets of that vault as configuration, and `Api--KeyHashes` becomes `Api:KeyHashes`:
+     ~~~bash
+     az keyvault secret set --vault-name <vault> --name Api--KeyHashes --value "<hash>"
+     ~~~
+     The Function App's managed identity needs the **Key Vault Secrets User** role on the vault, to list and read its secrets:
+     ~~~bash
+     az role assignment create --role "Key Vault Secrets User" \
+       --assignee-object-id "$(az functionapp identity show --name <function-app> --resource-group <rg> --query principalId -o tsv)" \
+       --assignee-principal-type ServicePrincipal \
+       --scope "$(az keyvault show --name <vault> --query id -o tsv)"
+     ~~~
+     The API reads the secrets at startup: restart the Function App after changing one.
+
+Several keys go in the same value, separated by commas: `"<hash-1>,<hash-2>"`. That is also how to rotate a key: add the hash of the new one, move the client to the new key, then remove the old hash. The API refuses to start without at least one hash, or with an entry that is not 64 hex characters; the error names the entry by its position, never by its value.
+
+Each key may send 60 requests per minute, counted together on all the endpoints that take a key; `Api__RequestsPerMinutePerKey` changes the limit. The logs never contain a key, not even in part: they name a key by the first 8 characters of its hash, the same characters that start its entry in `Api:KeyHashes`.
 
 ---
 
 ## Security & protections
 
-Since Ancorhash pays the transaction fees, the `/api/v1/notarize` endpoint is a highly critical surface. It is protected by a multi-layered defense strategy:
-1. **IP Rate Limiting:** Discards requests aggressively at the middleware layer if an IP exceeds the allowed threshold (HTTP 429), saving CPU and API calls.
-2. **Cloudflare Turnstile:** Blocks headless browsers and automated scripts via cryptographic challenges (HTTP 403).
-3. **Fail-Safe Orchestration:** Any failure in the RPC nodes or pricing oracles is caught, logged via OpenTelemetry, and handled gracefully without crashing the host process.
+Since Ancorhash pays the transaction fees, every endpoint that anchors can spend the relayer's funds. The two ways in are protected differently.
+
+The API for integrations, `/api/v1/notarize`, `/api/v1/notarize/batch` and `/api/v1/chains`:
+1. **API keys:** Every request needs a valid `X-Api-Key` (HTTP 401), checked before the body is read. The API stores only the SHA-256 of each key, compares hashes in constant time, and never logs a key, not even in part: only an identifier taken from its hash. See [API keys](#api-keys).
+2. **Rate limiting per key:** 60 requests per minute per key by default, counted together on the three endpoints (HTTP 429 with `Retry-After`). Requests without a valid key do not count against any key. The counters live in memory, so the limit applies per instance: acceptable on a test network, to revisit before mainnet.
+
+`/api/v1/chains` anchors nothing, but its estimates call the nodes and a price oracle, so it takes the same key and the same limit.
+
+The public demo has no API key, because a key in the web app's bundle would be public. Anchoring through it, `/api/v1/demo/notarize`, is protected by:
+1. **IP Rate Limiting:** 5 requests per minute per IP, enforced in a middleware before the function runs (HTTP 429 with `Retry-After`), so before any call to Cloudflare or to a node. An IPv6 address counts as its /64 prefix, which is what a single connection is usually assigned.
+2. **Cloudflare Turnstile:** Blocks headless browsers and automated scripts via cryptographic challenges (HTTP 403). The token is verified before the digest and the network are, and before any call to a node.
+3. **Test networks only:** One digest per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
+
+The IP address of the client comes from the `X-Forwarded-For` header, read from the right. Each proxy in front of the app appends the address of whoever connected to it, so only the last values can be trusted: the start of the header is whatever the caller sent. `Demo__TrustedProxyCount` is the number of those proxies: 1 by default, from 0 to 5, and the API refuses to start with anything else. The client's address is the value in that position counting from the right: the last one with one proxy, the one before it with two. When the header has fewer values, it is the first of them. When the header is missing, when that value is not an address, or when `Demo__TrustedProxyCount` is 0, it is the address of the connection. The header can be missing because the Functions runtime may consume it before the app sees it, and give the app the caller's address as the address of the connection: Azure Functions Core Tools does so locally, where a made-up `X-Forwarded-For` never reaches the API. The rate limit counts on this address, and Turnstile and the logs get it in full. After deploying, check it: the address in the log line of a 429 must be your own public address, even when the request carries a made-up X-Forwarded-For.
+
+`/api/v1/demo/chains` is open to anyone, with no Turnstile and no rate limit: it reads the configuration, calls neither the relayer nor a node, and returns only the ids and names of the test networks.
+
+On both, any failure in the RPC nodes or pricing oracles is caught, logged via OpenTelemetry, and handled gracefully without crashing the host process.
 
 ---
 

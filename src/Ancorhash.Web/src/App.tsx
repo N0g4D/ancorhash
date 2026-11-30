@@ -40,7 +40,7 @@ function formatChainCost(chain: Chain): string {
   return rounded === '0.00' ? '(<$0.01)' : `(~$${rounded})`
 }
 
-/** Reti disponibili, caricate dal backend al mount. */
+/** Reti di test della demo, caricate dal backend al mount. */
 type ChainsState =
   | { kind: 'loading' }
   | { kind: 'ready'; chains: Chain[] }
@@ -112,7 +112,7 @@ function App() {
       if (chains.length === 0) {
         setChainsState({
           kind: 'error',
-          message: 'Nessuna rete configurata sul backend.',
+          message: 'Nessuna rete di test configurata sul backend.',
         })
         return
       }

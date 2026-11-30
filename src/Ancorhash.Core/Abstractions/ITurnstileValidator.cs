@@ -2,8 +2,10 @@ namespace Ancorhash.Core.Abstractions;
 
 /// <summary>
 /// Verifica server-side di un token anti-bot (Cloudflare Turnstile).
-/// Difesa anti-draining del relayer gas-sponsored: nessuna transazione
-/// viene firmata senza prova che la richiesta arrivi da un umano.
+/// Difesa anti-draining del relayer gas-sponsored sulla demo pubblica: lì nessuna
+/// transazione viene firmata senza prova che la richiesta arrivi da un umano.
+/// Le integrazioni, che sono programmi, si autenticano con una chiave API
+/// (<see cref="IApiKeyValidator"/>).
 /// </summary>
 public interface ITurnstileValidator
 {

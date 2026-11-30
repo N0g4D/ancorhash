@@ -1,4 +1,5 @@
 using Ancorhash.Api.Contracts;
+using Ancorhash.Api.Http;
 using Ancorhash.Core.Abstractions;
 using Ancorhash.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Http;
@@ -10,20 +11,31 @@ using Microsoft.Extensions.Options;
 namespace Ancorhash.Api.Functions;
 
 /// <summary>
-/// GET /api/v1/chains — elenco delle reti EVM configurate sul relayer con
-/// la stima costi in USD, per popolare il selettore di rete del frontend.
+/// GET /api/v1/chains — le reti EVM configurate sul relayer, ognuna con la stima
+/// del costo di un ancoraggio in USD. È un endpoint delle integrazioni, come
+/// /api/v1/notarize: trigger anonimo, header X-Api-Key e rate limit per chiave, con
+/// lo stesso controllo (<see cref="ApiKeyGate"/>). La stima delle reti che non sono
+/// di test chiama un nodo e l'oracolo dei prezzi: per questo non è aperta a tutti.
+/// La web app della demo legge le sue reti da <see cref="DemoChainsFunction"/>.
 /// </summary>
 public sealed class ChainsFunction(
     IOptions<BlockchainOptions> blockchainOptions,
     IBlockchainRelayer blockchainRelayer,
+    ApiKeyGate apiKeyGate,
     ILogger<ChainsFunction> logger)
 {
     [Function("Chains")]
     public async Task<IActionResult> Run(
-        [HttpTrigger(AuthorizationLevel.Function, "get", Route = "v1/chains")]
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "v1/chains")]
         HttpRequest request,
         CancellationToken cancellationToken)
     {
+        var rejected = apiKeyGate.Reject(request, "Chains");
+        if (rejected is not null)
+        {
+            return rejected;
+        }
+
         var networks = blockchainOptions.Value.Networks;
 
         // Stima costi in parallelo: le mainnet fanno chiamate RPC + oracolo,
@@ -46,19 +58,9 @@ public sealed class ChainsFunction(
                     "Stima costo non disponibile per chain {ChainId}, fallback a 0", chainId);
             }
 
-            return new ChainInfo
-            {
-                ChainId = chainId,
-                Name = config.Name ?? $"Chain {chainId}",
-                EstimatedCostUsd = estimatedCost,
-                IsFree = config.IsTestnet,
-            };
+            return ChainInfo.From(chainId, config, estimatedCost);
         }));
 
-        var ordered = chains
-            .OrderBy(chain => chain.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        return new OkObjectResult(ChainsHttpResponse.From(ordered));
+        return new OkObjectResult(ChainsHttpResponse.From(chains));
     }
 }

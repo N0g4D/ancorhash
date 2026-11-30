@@ -158,16 +158,32 @@ public sealed partial class AnvilFixture : IAsyncLifetime
             NullLogger<NethereumBlockchainRelayer>.Instance);
     }
 
-    /// <summary>Le Function di notarizzazione sopra un relayer reale, come nell'host.</summary>
+    /// <summary>
+    /// Le Function delle integrazioni sopra un relayer reale, come nell'host: vogliono
+    /// la chiave API <see cref="TestApiKeys.Key"/> nell'header X-Api-Key.
+    /// </summary>
     public NotarizeFunction CreateNotarizeFunction(NethereumBlockchainRelayer relayer) => new(
         new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
-        new FakeTurnstileValidator(),
-        Options.Create(new BlockchainOptions
-        {
-            RegistryAddress = RegistryAddress,
-            Networks = { [ChainId] = new NetworkConfig { RpcUrl = RpcUrl } },
-        }),
+        TestApiKeys.Gate(),
+        FunctionOptions(isTestnet: true),
         NullLogger<NotarizeFunction>.Instance);
+
+    /// <summary>
+    /// La Function della demo sopra un relayer reale, con il Turnstile finto: con
+    /// <paramref name="isTestnet"/> false anvil figura come una rete che non è di test.
+    /// </summary>
+    public DemoNotarizeFunction CreateDemoNotarizeFunction(NethereumBlockchainRelayer relayer, bool isTestnet = true) => new(
+        new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
+        new FakeTurnstileValidator(),
+        TestClientIp.Resolver(),
+        FunctionOptions(isTestnet),
+        NullLogger<DemoNotarizeFunction>.Instance);
+
+    private IOptions<BlockchainOptions> FunctionOptions(bool isTestnet) => Options.Create(new BlockchainOptions
+    {
+        RegistryAddress = RegistryAddress,
+        Networks = { [ChainId] = new NetworkConfig { RpcUrl = RpcUrl, IsTestnet = isTestnet } },
+    });
 
     /// <summary><c>anchoredAt(digest, anchorer)</c> letto direttamente dal registry.</summary>
     public async Task<long> GetAnchoredAtAsync(Digest digest, string anchorer)
