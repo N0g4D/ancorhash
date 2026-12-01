@@ -3,6 +3,23 @@
 Start after task 01 is merged, all three pull requests: the batch endpoint
 changed here sits behind the API key that task 01 adds.
 
+## What changed on 1 December 2026
+
+This task was revised after the first three commits of PR 1, before any push.
+The rest of the file describes the result to reach; these are the differences
+from what those commits do:
+
+- Decision 4 is new: every record the API makes is the root of a tree, single
+  outputs included. `/notarize` and the demo no longer anchor the digest
+  itself, and their receipts carry a `proof` and a `root`.
+- Decision 7 is new: the verifier accepts only a registry it knows.
+  `tools/verify_receipt.py` was replaced together with this revision.
+- Tests: the ones marked "revision" under PR 1, and appendix D.
+- The manual step on Sepolia moves before the merge of PR 1, so that `main`
+  never holds an example that does not verify.
+- `CLAUDE.md` gets a hard rule for decision 4 and a line for
+  `docs/receipts.md`.
+
 ## Why
 
 Sepolia already runs Glamsterdam, and with EIP-8037 every newly anchored
@@ -42,19 +59,43 @@ one digest per output.
    receipts and no new transaction (hard rule 5). The position of an output
    in the run means nothing. A client that needs the order hashes it into its
    outputs.
-4. **Every request to the batch endpoint builds a tree**, even with a single
-   distinct digest: the root is then `SHA-256(0x00 || d)`, with an empty audit
-   path. One endpoint, one kind of receipt. A single output that must be
-   verifiable from the file alone still goes through `/notarize`, which
-   anchors the digest itself.
+4. **Every record the API makes is the root of a tree, single outputs
+   included.** `/notarize` and the demo anchor a run of one: the root is
+   `SHA-256(0x00 || d)`, with `leaf_index` 0, `tree_size` 1 and an empty audit
+   path. The API never anchors a client's digest as it is. One kind of
+   record, one kind of receipt.
+
+   The reason is that the registry cannot tell a root from the SHA-256 of a
+   file: both are 32 bytes under the same address. Take a file of 65 bytes
+   made of `0x01` and two hashes. Its SHA-256 is, by construction, the node
+   hash of those two hashes. If the API recorded that digest as it is, the
+   record would also be the root of a tree, and whoever wrote the file could
+   show a receipt with a made-up proof for any document they chose
+   beforehand. A supplier who sends such a file to an organisation whose bot
+   anchors what it receives could then "prove" that the organisation
+   recorded a contract it never saw. Appendix D has the numbers. When every
+   record is a root, the SHA-256 of a file is only ever a leaf, behind the
+   `0x00` prefix, and no file can stand in for a node.
+
+   A single output can still be checked from the file alone, without its
+   receipt: anyone can compute `SHA-256(0x00 || SHA-256(file))` and read
+   `anchoredAt` for it.
 5. **Receipts go back to the caller, and Ancorhash stores nothing.** A receipt
    is self-contained: with the output and its receipt, anyone can verify it
    with SHA-256 and one `anchoredAt` call. Keeping receipts on the server, so
-   that a file alone is enough to find its proof, is a decision for the task
-   of the Verify page.
+   that a file alone is enough to find the proof of an output of a larger
+   run, is a decision for the task of the Verify page.
 6. **`POST /api/v1/notarize/batch` changes meaning in place.** No client
    depends on it yet, and the web app does not call it. It anchors one root
    per request instead of one slot per digest.
+7. **The verifier takes from the receipt nothing that it can check.** A
+   receipt names its registry, and a contract written for the purpose can
+   answer any time. So `tools/verify_receipt.py` accepts only the registry it
+   knows for the receipt's chain, the one in the deployments table of the
+   contracts README, or the one passed with `--registry` for a local chain or
+   a private deployment. It reads only receipts of version 1, it wants a
+   proof, and with `--anchorer` it fails unless the record is under that
+   address. What it has to trust is the node behind `--rpc`.
 
 ## Work, in two pull requests
 
@@ -73,13 +114,15 @@ on its own.
   take the distinct ones in ascending byte order, build the tree, anchor the
   root through the relayer as a single digest, and build one receipt per
   item.
+- `NotarizationService`, for the single command: a run of one, through the
+  same path. The digest of the client never reaches the relayer.
 - `MaxBatchSize` goes from 100 to 1,000. At 1,000 items the audit paths are
   10 hashes long and the response is about 1 MB.
 
 **Infrastructure**
 
 No change: the relayer already anchors a list of digests, and here the list
-holds the root.
+holds one root.
 
 **Api**
 
@@ -140,24 +183,66 @@ holds the root.
   the proofs are already final and only `anchored_at` is missing: the same
   request sent again later returns 200 with the time and sends nothing.
   Clients store the receipts of the 200 response.
-- The receipts of `/notarize` get `"version": 1` too, and no `proof`: there
-  the digest itself is anchored.
+- `POST /api/v1/notarize` and `POST /api/v1/demo/notarize` anchor a run of
+  one (decision 4). The requests do not change. The response is the receipt
+  of that output, with `status` and `already_anchored` as today:
+
+  ```json
+  {
+    "status": "success",
+    "version": 1,
+    "document_id": "invoice-42.pdf",
+    "digest": "0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1",
+    "proof": {
+      "algorithm": "rfc9162-sha256",
+      "leaf_index": 0,
+      "tree_size": 1,
+      "audit_path": []
+    },
+    "root": "0x63f1b9def4bc8a8ce93aea7690061ec96ce36a7617d1634e1a3b0b57e7a0a94d",
+    "chain_id": 11155111,
+    "registry": "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
+    "anchorer": "0x…",
+    "anchored_at": "2026-12-01T10:15:30Z",
+    "anchored_at_unix": 1796120130,
+    "tx_hash": "0x…",
+    "already_anchored": false,
+    "explorer_url": "https://sepolia.etherscan.io/tx/0x…"
+  }
+  ```
+
+  A digest sent to `/notarize`, to the demo, or alone to `/notarize/batch` is
+  the same record: whichever comes second finds it already anchored.
 
 **Tools and docs**
 
-- `tools/verify_receipt.py` is already in the repository, committed together
-  with this task. It needs Python 3.9 or later and nothing else. It checks the
-  file against the digest, the proof against the root and, with `--rpc`, the
-  registry on chain, including that the RPC serves the receipt's chain. A
-  receipt without `proof`, such as those of `/notarize`, is checked against
-  the digest itself. Change it only if the receipt format requires it, and
-  keep its exit codes: 0 when everything matches, 1 otherwise.
+- `tools/verify_receipt.py` defines the receipt format, and the version in
+  the repository is the one committed with this revision. It needs Python 3.9
+  or later and nothing else. It checks that the receipt is of version 1, the
+  file against the digest, the proof against the root, the registry against
+  the ones it knows (decision 7) and, with `--rpc`, the record on chain,
+  including that the node serves the receipt's chain. A receipt without a
+  proof fails. `--registry` accepts a registry it does not know, and
+  `--anchorer` fails unless the record is under that address. Do not change
+  it: if a receipt does not pass, the receipt is wrong. Its exit codes are 0
+  when everything matches and 1 otherwise.
 - `docs/receipts.md`:
-  - the format of a receipt, version 1;
+  - the format of a receipt, version 1: one format, for a single output and
+    for an output of a run;
+  - why every record is a root (decision 4), with the example of appendix D
+    in a few lines;
+  - what a verifier has to trust, the node, and what it must not take from
+    the receipt: the registry, and who the anchorer is. The receipt proves a
+    record under an address; that the address belongs to a given
+    organisation comes from outside the receipt;
   - how to verify one by hand: SHA-256 of the file, the proof up to the root
     with the algorithm of RFC 9162 section 2.1.3.2, then `anchoredAt(root,
-    anchorer)` in Etherscan's Read Contract;
-  - how to verify one with `tools/verify_receipt.py`;
+    anchorer)` in Etherscan's Read Contract, on the registry of the
+    deployments table. For a single output the proof is one hash:
+    `SHA-256(0x00 || digest)`;
+  - how to verify one with `tools/verify_receipt.py`, with `--anchorer` and
+    `--registry`. The script prints one line for each check: wherever a
+    document shows its output, it is the real output;
   - the worked example of appendix B;
   - privacy: a receipt carries hashes of other leaves of the run, and the
     first element of the audit path is often the leaf hash of another output.
@@ -165,9 +250,24 @@ holds the root.
     anyone holding a receipt could test guesses against it. Such outputs
     should be salted before hashing, as the contracts README already says for
     single digests.
-- README: in the Notarization API section, describe the new batch response
-  and link `docs/receipts.md`. In "How it works", add runs: many outputs, one
-  record, and a receipt for each output. In the roadmap, tick runs.
+- README:
+  - "How it works": what goes on chain is always a root, and verifying means
+    following the receipt's proof to the root and reading `anchoredAt(root,
+    anchorer)`. Update the diagram to match. Runs: many outputs, one record,
+    and a receipt for each output;
+  - "Notarization API": the batch response, the `/notarize` response with its
+    proof, and a link to `docs/receipts.md`;
+  - "Verify it yourself": leave the command and the sample output as they are
+    until the examples are regenerated (see "Done when");
+  - roadmap: tick runs.
+- Contracts README, "What a digest can be" and "Verifying": the registry
+  still treats every digest the same way, but the Ancorhash API records only
+  roots, and an address that records both roots and plain digests of files it
+  did not write is open to the confusion of decision 4.
+- `CLAUDE.md`: a line for `docs/receipts.md` in the repository map, and a new
+  hard rule: "8. Every record the API makes is the root of an RFC 9162 tree,
+  single outputs included. Never anchor a client's digest as it is: see
+  decision 4 of `docs/tasks/02-merkle-roots.md`."
 
 ### PR 2: records under the organisation's key
 
@@ -177,12 +277,12 @@ holds the root.
   organisation running the bots. It never needs funds. Both settings or
   neither, validated at startup like `Blockchain:Relayer`.
 - When it is set, every record goes under the address of that key, for
-  `/notarize` and for runs alike. For each digest or root:
+  `/notarize` and for runs alike. For each root:
   1. the anchorer is that address, both for the `anchoredAt` checks and for
      the pending transactions;
   2. the deadline is now plus `PendingAnchorings.Lifetime`, 10 minutes. When
      the pending entry expires, the signature has expired too, so two valid
-     signed transactions for the same digest never coexist. The contract
+     signed transactions for the same root never coexist. The contract
      accepts a signature up to its deadline, included;
   3. the anchorer key signs the EIP-712 typed data
      `Anchor(bytes32 digest,address anchorer,uint256 deadline)`, domain
@@ -190,8 +290,9 @@ holds the root.
   4. the relayer sends `anchorBySig(digest, anchorer, deadline, signature)`
      and pays the gas, with the nonce handling of today.
 
-  The service anchors one digest per call, either a single digest or a root,
-  so no batch signature is needed.
+  The service anchors one root per call, so no batch signature is needed.
+  `digest` in the typed data is the contract's name for the value: here it
+  is the root.
 - A transaction mined after its deadline reverts with `ExpiredSignature` and
   anchors nothing; the next request signs again.
 - The cost estimate stays on `anchor(bytes32)`. Estimating `anchorBySig`
@@ -212,15 +313,21 @@ second the receipt is read only once (see `PendingAnchoringTests`).
   - the RFC test leaves of appendix A: the root of every tree size from 1 to
     8;
   - every inclusion proof in those trees verifies, and fails with one byte
-    of the audit path changed, with a wrong `leaf_index`, with a wrong
-    `tree_size`, and with a path element added or removed;
+    of the audit path changed, with a wrong `leaf_index`, with a path element
+    added or removed, and with a `tree_size` that changes the shape of the
+    leaf's path. A proof stays valid with another `tree_size` that gives the
+    leaf a path of the same shape: the root does not commit to the size of
+    the tree, and the verifier of RFC 9162 uses it only for the shape;
   - the run of appendix B: the root and the three proofs, exactly;
   - the tree of one digest of appendix C;
   - the same set of digests in another order, or with duplicates, gives the
     same root and the same receipts;
   - 0 and 1,001 items are rejected, 1,000 are accepted;
   - the mapping of the batch response and of the receipts, against a fake
-    relayer.
+    relayer;
+  - revision: for `/notarize` and for the demo, with the digest of appendix
+    C, the relayer receives one value, the root of appendix C, and the
+    response carries that root and the proof of a tree of one.
 - Integration tests against anvil:
   - a run of 10 outputs sends one transaction; `anchoredAt(root, relayer)`
     equals the `anchored_at_unix` of every receipt, and nothing is recorded
@@ -229,18 +336,33 @@ second the receipt is read only once (see `PendingAnchoringTests`).
     `already_anchored: true`, the same root and the same receipts, and sends
     nothing;
   - end to end: the receipts of an anchored run, saved next to their outputs,
-    pass `python3 tools/verify_receipt.py RECEIPT --file OUTPUT --rpc <anvil>`.
-    Skipped when `python3` is not on the PATH.
+    pass `python3 tools/verify_receipt.py RECEIPT --file OUTPUT --rpc <anvil>
+    --registry <the registry on anvil>`. Skipped when `python3` is not on the
+    PATH;
+  - revision: `/notarize` of a digest `d` records `SHA-256(0x00 || d)` under
+    the relayer and nothing for `d` itself. Its receipt passes the verifier,
+    offline and against anvil;
+  - revision: the same digest sent again to `/notarize`, to the demo, and
+    alone to `/notarize/batch` is already anchored each time, with the same
+    root, and the relayer's nonce does not move;
+  - revision: the verifier and the registry. A receipt from anvil fails
+    without `--registry` (the script knows no registry on that chain), fails
+    with the `--registry` of another address, passes with `--anchorer` set
+    to the relayer and fails with another address;
+  - revision: appendix D. The digest of the crafted file goes through
+    `/notarize`. The forged receipt fails the verifier against anvil, because
+    the registry has no record of the forged root, and the receipt the API
+    returned for that request passes.
 
 **PR 2**
 
 - The EIP-712 hash computed by Nethereum equals `hashAnchor(digest, anchorer,
   deadline)` read from the contract.
 - With an anchorer key, a local key standing in for Key Vault as in task 01,
-  a single digest and a run are recorded under the anchorer's address and
+  a single output and a run are recorded under the anchorer's address and
   nothing under the relayer's; the relayer's nonce goes up and the
   anchorer's does not.
-- The same digest again is already anchored under the anchorer, and sends
+- The same output again is already anchored under the anchorer, and sends
   nothing.
 - A signature whose deadline has passed, with the clock of the test set
   before the block time, is refused by the contract: the request fails and
@@ -254,11 +376,22 @@ second the receipt is read only once (see `PendingAnchoringTests`).
 - The same run sent twice, in any order, makes one transaction.
 - With an anchorer key, the records are under its address and the relayer
   only pays.
-- After PR 1 is merged, a run of three outputs anchored on Sepolia from the
-  local API: its `gasUsed` goes into the Sepolia table of the contracts
-  README, and the outputs with their receipts into `docs/examples`, next to
-  the single-output example, with the README section "Verify it yourself"
-  showing one of them. This step is manual.
+- A digest sent to the API never appears on chain as it is: every record is
+  a root, and the forgery of appendix D fails.
+- Before PR 1 is merged, by hand, from the branch and with the local API on
+  Sepolia:
+  - `docs/examples/reconciliation.csv` goes through `/notarize` again, and
+    its new receipt replaces `docs/examples/reconciliation.receipt.json`. The
+    receipt of 26 November is of a record made before decision 4: the new
+    verifier refuses it, as it should;
+  - a run of three outputs goes through `/notarize/batch`, and the outputs
+    with their receipts go into `docs/examples`;
+  - the `gasUsed` of that run's transaction goes into the Sepolia table of
+    the contracts README;
+  - the README section "Verify it yourself" shows the single output and one
+    output of the run, with the real output of the script;
+  - a test runs the verifier, offline, on every receipt in `docs/examples`
+    against its output, so that an example cannot stop verifying unnoticed.
 - `dotnet build`, `dotnet test` and `dotnet format --verify-no-changes` pass.
 
 ## Not in this task
@@ -310,3 +443,55 @@ SHA-256 of `ancorhash`
 (`0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1`), gives
 the root `0x63f1b9def4bc8a8ce93aea7690061ec96ce36a7617d1634e1a3b0b57e7a0a94d`,
 with `leaf_index` 0, `tree_size` 1 and an empty audit path.
+
+**D. A file that passes as a node.** This is the forgery that decision 4
+closes. The crafted file is 65 bytes: `0x01`, then the leaf hashes of the
+first two digests of appendix B. In hex:
+
+```text
+01
+8004565c9c44efd938f02224a6c1f8c261631f6134e833a8ce0af466735ffe9c
+fdca6dcac6382576252d359ac846455d1775e9fde26dd363e5205c8326fa3d98
+```
+
+Its SHA-256 is
+`0x230cbcf07481bcfb0d3abcbcd9b2a17cd0ba19231ff9c1730dda853c3385cb3d`: the
+node hash of those two leaves, that is the root of the tree of the first two
+digests of appendix B, and the audit path of leaf 2 there.
+
+The forged receipt claims that `invoice-002.pdf contents` was in a run of
+two whose root is that value:
+
+```json
+{
+  "version": 1,
+  "document_id": "never-anchored.pdf",
+  "digest": "0x4c657c5f883141bb460987e482a0f0a61cd10d57028c8a787c9ba03ac74e6873",
+  "proof": {
+    "algorithm": "rfc9162-sha256",
+    "leaf_index": 0,
+    "tree_size": 2,
+    "audit_path": [
+      "0xfdca6dcac6382576252d359ac846455d1775e9fde26dd363e5205c8326fa3d98"
+    ]
+  },
+  "root": "0x230cbcf07481bcfb0d3abcbcd9b2a17cd0ba19231ff9c1730dda853c3385cb3d",
+  "chain_id": 11155111,
+  "registry": "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
+  "anchorer": "0x…"
+}
+```
+
+Its proof is sound: offline, the verifier accepts it. Whether it is a
+forgery depends on what the anchorer recorded when the crafted file went
+through `/notarize`:
+
+- the digest as it is, `0x230cbcf0…85cb3d`: the forged receipt verifies
+  against the chain. This is what the first three commits of PR 1 do;
+- the root of a run of one,
+  `0x1427e93e4d61883fbcd24528a7b8daf68c63ca924a76356fed4212e206abfa0f`: the
+  registry has no record of `0x230cbcf0…85cb3d`, and the forged receipt
+  fails.
+
+In a test, `chain_id`, `registry` and `anchorer` are those of the test chain
+and of its relayer.

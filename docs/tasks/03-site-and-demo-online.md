@@ -1,0 +1,470 @@
+# Task 03: the site and the demo online
+
+Start after PR 1 of task 02 is merged: the Verify page reads receipts, and
+their format is settled there. PR 2 of task 02, the records under an
+organisation's key, does not block this task and can come after it.
+
+## Why
+
+The repository proves that the idea works, and nobody can try it. The web app
+still shows the first product: a checkout that simulates a payment, an
+extraction with Azure AI that uploads the file, and Italian text. This task
+puts a site at ancorhash.io that says in one page what Ancorhash is, lets
+anyone record a file on a test network without installing anything, and lets
+anyone verify a receipt in the browser, without Ancorhash.
+
+## Decisions already taken
+
+1. **The API runs on Azure Functions, Flex Consumption plan, in North
+   Europe**, the region of the Key Vault. .NET 10 on the isolated worker,
+   instances of 2,048 MB, no always-ready instances, and **one instance at
+   most** (`maximumInstanceCount: 1`). The rate limits, the memory of pending
+   transactions and the lock on the relayer's nonce all live in the memory of
+   one instance, and one instance is also a ceiling on the cost. Microsoft's
+   documentation gives 1 as the lowest value; if the deployment refuses it,
+   stop and say so, because with more instances those limits must be thought
+   again. The plan scales to zero: the first request after a quiet period
+   waits for a cold start.
+2. **Nothing sits in front of the API**: no Front Door, no CDN, no proxy. The
+   limit per IP of the demo needs the caller's address, and behind a proxy
+   the Function App sees only the proxy.
+3. **The site is the web app in `src/Ancorhash.Web`, on Vercel**, built from
+   `main`, at `ancorhash.io`, with `www.ancorhash.io` redirecting to it.
+4. **The site is in English**: two pages, `/` and `/verify`.
+5. **The demo records one output per request, on Sepolia only.** The file
+   never leaves the browser, and neither does its name: the request carries
+   the digest and a fixed `document_id`.
+6. **Verifying happens in the browser and never calls the Ancorhash API.** The
+   page follows the same rules as `tools/verify_receipt.py` (decision 7 of
+   task 02): it reads only receipts of version 1, wants a proof, accepts only
+   the registry it knows for the receipt's chain, and reads the chain through
+   a public node that the visitor can replace with their own.
+7. **What does not belong to the product goes away**: the extraction with
+   Azure AI Document Intelligence, in the API and in the web app, and the
+   simulated checkout. The cost estimate of `GET /api/v1/chains` stays: the
+   integrations use it.
+8. **The API answers in English.** Every message that reaches a client is in
+   English. Comments and log messages stay in Italian, as `CLAUDE.md` says.
+9. **Infrastructure as code, in one Bicep file.** It creates everything the
+   API needs except the Key Vault and the relayer key, which exist already. A
+   new key, or a new version of it, would be a new relayer address: the
+   template only refers to them.
+10. **The Function App has a user-assigned managed identity**, as in
+    Microsoft's sample for this plan. On its own storage account it has the
+    roles the sample gives it. On the vault it has two and no others: Key
+    Vault Crypto User on the relayer key, to read the public key and sign,
+    and Key Vault Secrets User on the vault. The secrets of the app are
+    secrets of the vault, loaded through `KeyVault__Uri`: `Api--KeyHashes`,
+    `Turnstile--SecretKey`, and the RPC URL of each network, which carries a
+    provider key (`Blockchain--Networks--11155111--RpcUrl`). The vault holds
+    nothing else: the app reads every secret in it.
+11. **The site sets no cookies of its own and has no analytics.** Its only
+    third parties are Cloudflare Turnstile, on the demo, and the public node,
+    on the Verify page.
+
+## Work, in four pull requests
+
+Keep them separate and in this order. The first three do not depend on
+Azure: each one builds and passes its tests on its own. The fourth comes
+after the checks on the deployed app.
+
+### PR 1: the API, ready for the public
+
+- **Remove the extraction.** `POST /api/v1/extract`, its service, options,
+  exceptions and models, the `Azure.AI.DocumentIntelligence` package, and
+  every mention in the README. The API must start without any `AI__*`
+  setting.
+- **English responses.** Every `detail` of an error and every validation
+  message, in the functions, in the middleware and in Core.
+- **Errors that say nothing about the inside.**
+  - A failed transaction (`BlockchainTransactionException`) is HTTP 500 with a
+    fixed message. Today the response carries the message of the inner
+    exception.
+  - Any other exception in a notarization endpoint is HTTP 500 with a fixed
+    message, logged with the exception. This is where a Key Vault that
+    refuses a signature ends up.
+- **Limits on what comes in.**
+  - A request body over 1 MB on the endpoints for integrations, or over
+    16 KB on the demo, is HTTP 413. The limit holds while reading, also when
+    the request has no `Content-Length`. A run of 1,000 items with the
+    longest identifiers is under 400 KB.
+  - A `document_id` longer than 256 characters is HTTP 400.
+- **A ceiling on the demo for the whole day.** New setting
+  `Demo:MaxRequestsPerDay` (default 500, from 1 to 100,000, validated at
+  startup). Requests to `/api/v1/demo/notarize` that pass Turnstile count
+  against it, in a window of 24 hours; over it, HTTP 429 with `Retry-After`.
+  It protects the relayer's funds from many addresses at once. The counter is
+  in memory like the others: it starts again when the instance is recycled,
+  and the README says so.
+- **Telemetry.** With `APPLICATIONINSIGHTS_CONNECTION_STRING` set, the worker
+  exports to Azure Monitor (`UseAzureMonitorExporter`, already referenced in
+  `Program.cs`); without it, to the console as today. `host.json` keeps
+  `telemetryMode: OpenTelemetry`.
+- README: the endpoint table and the section on security.
+
+### PR 2: the web app
+
+Rewrite `src/Ancorhash.Web`. Keep React, TypeScript, Vite, Tailwind and the
+Turnstile component. Add no library for Ethereum and no router: Web Crypto,
+`fetch`, and a switch on the path are enough.
+
+**Look.** As the current app: white, near-black text, Tailwind's neutral
+greys, the system typeface, and monospace for hashes and addresses. No
+gradients, no illustrations, no icon library, no animation beyond the
+spinner. It should read like documentation, not like a landing page for a
+token.
+
+**Library, in `src/lib`, with unit tests (Vitest)**
+
+- SHA-256 of a file, as today.
+- The Merkle proof: the root from a digest, `leaf_index`, `tree_size` and the
+  audit path, with the algorithm of RFC 9162 section 2.1.3.2, and the root of
+  a run of one.
+- Reading a receipt: the same checks, in the same order and with the same
+  strictness as `tools/verify_receipt.py`, which is the reference. Numbers
+  are JSON numbers, not strings; hashes are exactly 32 bytes in hex.
+- The known deployments: AncorhashRegistry on Sepolia
+  (`0x929673BD5629c84453aA1d2d733aA31836E62fCE`), the explorer of each chain,
+  and the known anchorers. Today there is one, the relayer of the demo:
+  `0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B`.
+- Reading the chain: `eth_chainId` and `eth_call` of `anchoredAt(bytes32,
+  address)` (selector `0x217a828a`) with `fetch`, against a node URL. The
+  default for Sepolia is `https://ethereum-sepolia-rpc.publicnode.com`.
+  Check from a browser that it answers a request from another origin; if it
+  does not, choose a public endpoint that does and say which in the pull
+  request.
+
+**Page `/`**
+
+1. Header: the name, and links to the demo, to Verify and to GitHub.
+2. Opening, with the text of the appendix.
+3. How it works, in three steps, with the text of the appendix.
+4. The demo:
+   - a file is chosen or dropped; the page shows its name, its size and its
+     SHA-256, computed in the browser;
+   - Turnstile, then one button. The request to `/api/v1/demo/notarize`
+     carries the digest, the chain id of Sepolia, the token and
+     `document_id: "demo"`;
+   - while it waits, the page says that a block on Sepolia takes about 12
+     seconds;
+   - HTTP 200: the time of the record in UTC and in local time, whether the
+     file was already recorded, the address it is under, a link to the
+     transaction when there is one, a button that downloads the receipt and a
+     link to Verify;
+   - HTTP 202: the page does not ask the API again. It reads `anchoredAt`
+     from the chain through the public node every few seconds, for two
+     minutes at most, and completes the receipt with the time it reads;
+   - the receipt it downloads is the response without `status` and
+     `already_anchored`, with `document_id` set to the name of the file, in
+     the browser. It is saved as `<file name>.receipt.json`;
+   - HTTP 429, 403, 400, 5xx and a network that does not answer each get a
+     sentence that says what to do.
+   - The networks still come from `GET /api/v1/demo/chains`, called when the
+     page loads: it also wakes the API before the visitor chooses a file.
+     With one network the page shows no selector.
+5. What a record proves, and what it does not: the text of the appendix.
+6. Built for the Microsoft stack, the state of the project, and how to reach
+   the author: the text of the appendix.
+7. Footer: licence, GitHub, and the privacy note of the appendix.
+
+**Page `/verify`**
+
+- Two inputs, by choosing or dropping: the output and its receipt. Dropping
+  both at once works, and the receipt is the `.json`.
+- The node the page will call is on the page before any call, with a way to
+  replace it.
+- With both, four checks, shown one under the other with their outcome:
+  1. the file matches the digest of the receipt;
+  2. the proof leads to the root of the receipt;
+  3. the registry is AncorhashRegistry on the receipt's chain;
+  4. that registry holds a record of the root under the receipt's anchorer,
+     at the receipt's time.
+  The first check that fails stops the others and says why, in the words of
+  the script where it has them.
+- When all four pass, the page says what was proved and no more: this file
+  existed, in this exact form, no later than the time of the record, in UTC.
+  Then the address the record is under, with its name when the page knows it
+  and, when it does not, a sentence saying that the page cannot tell whose
+  address it is. Then the network, saying that it is a test network when it
+  is.
+- With the file alone, the page looks for a record of the file on its own: the
+  root of a run of one, under each known anchorer. It says when and under
+  whom it was recorded, or that it found no record of the file alone and that
+  an output of a larger run needs its receipt.
+- A link loads the sample output and its receipt of `docs/examples`. The
+  build takes them from there: they are not copied by hand into the web app.
+  On Vercel this needs the project setting that includes files outside the
+  root directory in the build step.
+- A link to `tools/verify_receipt.py` and one to `docs/receipts.md`, for
+  those who want to check without this page.
+
+**Around the pages**
+
+- `index.html`: `lang="en"`, title, description, Open Graph tags, and the
+  favicon at `/favicon.svg` (today it points to `/public/favicon.svg`, which
+  does not exist in a build).
+- `vercel.json` in `src/Ancorhash.Web`: the rewrite to `/index.html` that
+  Vercel documents for single-page apps built with Vite, so that `/verify`
+  opens directly, and the headers `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options:
+  DENY`.
+- Environment: `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITEKEY`, as today.
+  Without a site key the demo is disabled and says so; the rest of the site
+  works.
+- The README of the folder is still Vite's template: replace it with what
+  the app is and how to run, test and build it.
+- A workflow `web.yml`: on a push that touches `src/Ancorhash.Web`,
+  `docs/examples` or the workflow, `npm ci`, lint, tests and build.
+- Remove what is left of the old product: the checkout, the service fee, the
+  extraction, the selector of paid networks, the Italian text.
+- The pages work with the keyboard alone, the drop areas are buttons with a
+  label, and an outcome is announced to a screen reader when it arrives.
+
+### PR 3: infrastructure and how to deploy
+
+- `infra/main.bicep`, starting from Microsoft's Bicep quickstart for the Flex
+  Consumption plan (see the references). It creates:
+  - a storage account with shared keys disabled, and the container for
+    deployments;
+  - a Log Analytics workspace with a daily cap (parameter, 0.5 GB by
+    default) and Application Insights on it;
+  - the user-assigned identity and its role assignments (decision 10). Look
+    the role ids up with `az role definition list`, do not write them from
+    memory;
+  - the plan (`FC1`) and the Function App: runtime `dotnet-isolated` 10.0,
+    2,048 MB, `maximumInstanceCount` 1, HTTPS only, and CORS for the origins
+    of the site, a parameter;
+  - the app settings that are not secrets: the storage and Application
+    Insights connections, `AZURE_CLIENT_ID`, `KeyVault__Uri`,
+    `Blockchain__RegistryAddress`, the two `Blockchain__Relayer__*`, and for
+    Sepolia `Name`, `NativeCoinId`, `IsTestnet` and `ExplorerUrl`.
+  It does not set `FUNCTIONS_WORKER_RUNTIME`, which this plan refuses as an
+  app setting, nor `AZURE_FUNCTIONS_ENVIRONMENT`, nor anything that holds a
+  secret. The vault and the key are `existing` resources, by name.
+  Parameters have no default that is specific to one subscription; outputs
+  give the host name of the app and the principal id of the identity.
+- `infra/README.md`, the guide to deploy in one's own tenant, in the order a
+  person follows it:
+  1. what must exist first: the vault with the relayer key (the README of
+     the repository says how), the three secrets of decision 10 and how to
+     set them without showing their value (`az keyvault secret set` prints
+     the value unless its output is turned off), and the role a person needs
+     to write secrets;
+  2. `az deployment group what-if`, then `create`;
+  3. publishing the code with Azure Functions Core Tools, and with the Azure
+     CLI as the alternative;
+  4. the checks of the appendix;
+  5. what it costs when idle and under abuse, and how to set a budget alert;
+  6. what to do when it does not start, with the known problem of .NET 10 on
+     this plan (see the references).
+- A workflow `infra.yml` that compiles the template with `az bicep build` on
+  a push that touches `infra`.
+- Do not create or change anything in Azure. `az bicep build` and, with an
+  `az login` that works, `az deployment group what-if` are the only commands
+  to run against the template.
+
+### By hand, between PR 3 and PR 4
+
+The guide of PR 3 has the commands. In this order:
+
+1. Cloudflare: a Turnstile widget for the host name `ancorhash.io`, which
+   covers its subdomains. The site key goes to Vercel, the secret to the
+   vault.
+2. A new API key for the deployed API, as the README says: its hash goes to
+   the vault, and the key stays in a password manager.
+3. Azure: the three secrets, the deployment of the template, the code.
+4. Vercel: the project connected to the repository, root directory
+   `src/Ancorhash.Web` with "Include files outside the root directory in the
+   Build Step" on, the two environment variables, and the domain, with the
+   DNS records that Vercel shows for it.
+5. The checks of the appendix.
+6. A budget alert on the subscription.
+
+### PR 4: after the checks
+
+- If the check on the client's address confirms that the Functions host
+  gives the app the caller's address and consumes `X-Forwarded-For`, remove
+  `Demo:TrustedProxyCount`, its validation, the reading of the header, and
+  the paragraph of the README, which then says in two sentences where the
+  address comes from and that nothing must sit in front of the API. If the
+  check says otherwise, stop and report what the log shows.
+- README: the address of the site at the top, the roadmap (the demo online,
+  the page to verify), and "Verify it yourself" with a line for the page.
+
+## Tests
+
+**PR 1**
+
+- The API starts with no `AI__*` setting.
+- Each limit: a body over the size, with and without `Content-Length`; a
+  `document_id` of 257 characters; the request after the daily ceiling, and
+  the first one of the next window.
+- A failed transaction and an unexpected exception give HTTP 500 with the
+  fixed message, and the response never contains the message of the
+  exception.
+- The tests that check the text of a response check the English text.
+
+**PR 2**
+
+- The Merkle proof against appendices A, B, C and D of task 02.
+- Reading a receipt: every case that `tools/verify_receipt.py` refuses is
+  refused, for the same reason. The cases are in "Tools and docs" and in the
+  tests of task 02: no version or another version, no proof, numbers as
+  strings, hashes that are not 32 bytes, an unknown registry, an unknown
+  chain.
+- Reading the chain, with `fetch` replaced: the node of another chain, no
+  contract at the address, no record, a time that differs from the receipt's,
+  a receipt without time that finds its record.
+- The receipts in `docs/examples` verify against their outputs, offline.
+- Lint and build pass, and the build has no trace of the old product.
+
+**PR 3**
+
+- `az bicep build infra/main.bicep` gives no errors and no warnings.
+
+## Done when
+
+- `https://ancorhash.io` opens the site, and a file recorded through the demo
+  gives a receipt that passes both `/verify` and `tools/verify_receipt.py`.
+- `/verify` gives the same verdict as the script on the examples of the
+  repository and on a receipt with one byte changed.
+- Neither the file nor its name leaves the browser: the request of the demo
+  carries a digest, a chain id, a token and `"demo"`.
+- The API in Azure holds no secret in its app settings and no private key
+  anywhere.
+- The checks of the appendix pass.
+
+## Not in this task
+
+Records under an organisation's key (PR 2 of task 02), continuous deployment
+of the API from GitHub, a custom domain for the API, a template that also
+creates the vault and the key, limits that survive a restart, storage of
+receipts on the server, the Power Automate Desktop subflow, the custom
+connector, mainnet.
+
+## Appendix: the text of the site
+
+Use it as it is. The sentences for the states of the demo and of the Verify
+page that are not here follow the same voice: short, plain, no exclamation
+marks, nothing that promises more than a record proves.
+
+**Opening**
+
+- Above the title: Open source · Apache-2.0 · Ethereum Sepolia testnet
+- Title: Proof of what an automated process produced, and when.
+- Text: Bots, RPA flows and AI agents produce documents, reports and
+  decisions that someone may need to check months later. Ancorhash records a
+  fingerprint of each output on a public blockchain when the output is
+  produced. Anyone who holds the output can later prove that it existed at
+  that time and has not changed since, without trusting Ancorhash, the
+  operator of the bot or its logs.
+- Buttons: Try the demo · Verify a receipt · View on GitHub
+
+**How it works**
+
+1. The bot hashes its output where it runs. SHA-256, in a script, in the
+   browser or in a Power Automate Desktop flow. The file never leaves the
+   company: only its fingerprint does.
+2. Ancorhash records the run on a public chain. One record for the whole
+   run, whatever its size, on a contract with no owner and no way to change
+   it. The bot gets a receipt for each output.
+3. Anyone checks it later, without asking Ancorhash. With the output and its
+   receipt: SHA-256, and one read from the chain. On this site, with a short
+   script, or by hand.
+
+**The demo**
+
+- Title: Try it
+- Text: Choose any file. Its SHA-256 is computed in your browser: the file is
+  not uploaded, and neither is its name. The fingerprint is recorded on
+  Ethereum Sepolia, a test network, and you get a receipt that you can
+  verify.
+
+**What a record proves, and what it does not**
+
+- It proves that this exact file existed no later than the time of the
+  record, and that the record has not changed since.
+- It does not prove that the content is correct, or who is behind the
+  address that recorded it. An organisation makes its address meaningful by
+  publishing it.
+- The time of a block is solid evidence of "no later than". It is not a
+  qualified timestamp in the eIDAS sense.
+
+**Built for the Microsoft stack**
+
+Ancorhash is meant to run in the Azure tenant of the organisation that runs
+the bots: the API on Azure Functions, the signing keys in Azure Key Vault,
+which they never leave, and Power Automate as the first client. The people
+who run the bots need no wallet and no cryptocurrency.
+
+**State of the project**
+
+Early. The registry runs on a test network and the code has not been
+audited. Do not rely on it yet for anything that matters.
+
+**The author**
+
+Built by Alessio Malerba, Power Platform solution architect and Solidity
+developer. I am looking for a first pilot: if you run bots or agents whose
+outputs someone else has to trust, write to me. Links: LinkedIn
+(`https://www.linkedin.com/in/alessiomalerba-tech/`) and
+`https://alessiomalerba.it`.
+
+**Verify**
+
+- Title: Verify a receipt
+- Text: Drop an output and its receipt. The check runs in your browser:
+  SHA-256, the proof in the receipt, and one read from the chain through the
+  node below. Nothing is sent to Ancorhash.
+- Under the node: This page trusts this node for what the chain says. If you
+  run your own, use it.
+
+**Privacy**
+
+This site sets no cookies of its own and has no analytics. The demo sends
+the SHA-256 of your file to the Ancorhash API on Azure, which logs your IP
+address to limit abuse. Cloudflare Turnstile checks that the request comes
+from a person, under Cloudflare's privacy policy. The Verify page talks only
+to the blockchain node shown on it. Records on a public chain are permanent:
+a fingerprint cannot be turned back into the file, but anyone who has the
+same file can find its record.
+
+## Appendix: checks after the deployment
+
+1. `GET https://<host>/api/v1/demo/chains` answers with Sepolia.
+2. `GET https://<host>/api/v1/chains` without a key is HTTP 401, and with
+   the new key it answers.
+3. From the site, a file goes through the demo, and its receipt passes
+   `/verify` and the script.
+4. The client's address. Six requests in a row to
+   `/api/v1/demo/notarize`, each with a different made-up `X-Forwarded-For`:
+   the sixth must be HTTP 429. In Application Insights, the log line of that
+   429 must carry the public address of whoever sent them, not one of the
+   made-up values.
+5. The app settings of the Function App contain no secret, and the
+   identity has only the roles of decision 10.
+6. The relayer's balance on Sepolia covers the demo: one record takes about
+   128,000 gas.
+
+## Appendix: references
+
+Read them before writing the template: the names of properties and commands
+come from here, not from memory.
+
+- The Flex Consumption plan, how to create and manage an app:
+  `https://learn.microsoft.com/azure/azure-functions/flex-consumption-how-to`
+- The Bicep quickstart for the plan, with managed identity for the storage:
+  `https://learn.microsoft.com/azure/azure-functions/functions-create-first-function-bicep`
+- The maximum instance count and its lowest value:
+  `https://learn.microsoft.com/azure/azure-functions/event-driven-scaling`
+- OpenTelemetry in Azure Functions:
+  `https://learn.microsoft.com/azure/azure-functions/opentelemetry-howto`
+- A problem at startup with .NET 10 on this plan, seen on apps moved from
+  .NET 8, with the workarounds people found (a new app, a self-contained
+  publish):
+  `https://github.com/Azure/azure-functions-dotnet-worker/issues/3351`
+- Single-page apps built with Vite on Vercel:
+  `https://vercel.com/docs/frameworks/frontend/vite`
+- Turnstile: host names of a widget, and the keys for tests:
+  `https://developers.cloudflare.com/turnstile/additional-configuration/hostname-management/`
+  and `https://developers.cloudflare.com/turnstile/troubleshooting/testing/`
