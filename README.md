@@ -44,6 +44,14 @@ digest does.
 A digest that is already recorded keeps its first time, so a bot can always
 retry safely.
 
+A bot that produces many outputs in one run sends all their digests in one
+request. Ancorhash then makes one record for the whole run, whatever its
+size: the root of a Merkle tree of the digests. It returns a receipt for each
+output, with the proof that leads from that output's digest to the root, so
+each output is verified on its own, from its file and its receipt, and the
+run itself stays off chain. [Receipts](docs/receipts.md) describes the format
+and how to verify one.
+
 ```mermaid
 sequenceDiagram
     participant Bot as Bot or RPA flow
@@ -108,7 +116,7 @@ Automate as the first client.
 - [x] Relayer key in Azure Key Vault
 - [x] API keys for integrations, and a demo endpoint limited to test networks
 - [ ] The demo online at ancorhash.io
-- [ ] Runs: many outputs in one record, with a receipt for each output
+- [x] Runs: many outputs in one record, with a receipt for each output
 - [ ] A page to verify a file and its receipt
 - [ ] A Power Automate Desktop subflow
 - [ ] A Power Platform custom connector
@@ -123,6 +131,7 @@ Automate as the first client.
 | `src/Ancorhash.Web` | The demo web app: React, TypeScript, Vite |
 | `tests/Ancorhash.Tests` | Unit tests, and integration tests against anvil |
 | `tools/verify_receipt.py` | A receipt verifier that needs only Python |
+| `docs/receipts.md` | The format of a receipt, and how to verify one |
 | `docs/examples` | A sample output and its receipt, to try the verifier |
 | `docs/tasks` | Planned work, one file per task |
 
@@ -247,7 +256,7 @@ There are two ways in: the API for integrations, which needs an API key, and the
 | Endpoint | For | Authentication | Networks |
 |---|---|---|---|
 | `POST /api/v1/notarize` | Bots, RPA flows, agents | `X-Api-Key` header | Every configured network |
-| `POST /api/v1/notarize/batch` | The same, 1 to 100 digests in one transaction | `X-Api-Key` header | Every configured network |
+| `POST /api/v1/notarize/batch` | The same, for a run: 1 to 1,000 outputs in one record | `X-Api-Key` header | Every configured network |
 | `GET /api/v1/chains` | The same: the networks to anchor on, with the estimated cost of a record | `X-Api-Key` header | Every configured network |
 | `POST /api/v1/demo/notarize` | The demo web app, one digest at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) |
 | `GET /api/v1/demo/chains` | The demo web app: the networks it can anchor on | None | Test networks only (`IsTestnet` true) |
@@ -255,7 +264,7 @@ There are two ways in: the API for integrations, which needs an API key, and the
 The `notarize` endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected.
 
 - `POST /api/v1/notarize`: `document_id`, `document_hash`, `chain_id`.
-- `POST /api/v1/notarize/batch`: `items` (1 to 100 of `{document_id, document_hash}`) and `chain_id`, anchored with one transaction. The response holds one entry per item, in the same order.
+- `POST /api/v1/notarize/batch`: `items` (1 to 1,000 of `{document_id, document_hash}`) and `chain_id`. It anchors the whole run with one record, the root of a Merkle tree of the digests, and returns one receipt per item, in the same order.
 - `POST /api/v1/demo/notarize`: `document_id`, `document_hash`, `chain_id` and `turnstile_token`.
 
 ~~~bash
@@ -265,11 +274,12 @@ curl -X POST http://localhost:7071/api/v1/notarize \
   -d '{"document_id": "invoice-42.pdf", "document_hash": "0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1", "chain_id": 11155111}'
 ~~~
 
-Each entry is a self-contained receipt:
+The response of `/notarize`, and of `/demo/notarize`, is a self-contained receipt:
 
 ~~~json
 {
   "status": "success",
+  "version": 1,
   "document_id": "invoice-42.pdf",
   "digest": "0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1",
   "chain_id": 11155111,
@@ -285,6 +295,52 @@ Each entry is a self-contained receipt:
 
 Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 200 with the original `anchored_at`, `tx_hash: null` and `already_anchored: true`, and costs no transaction, so retrying a request is always safe. When the transaction is sent but its receipt does not arrive within `Blockchain:ReceiptTimeoutSeconds` (90 by default), the response is HTTP 202 with `status: "pending"`, the `tx_hash` and `anchored_at: null`. Sending the same request again once that transaction is mined returns the time. A retry while it is still pending returns HTTP 202 with the same `tx_hash` and sends nothing: each instance remembers its pending transactions for 10 minutes, so a transaction dropped from the mempool does not block the digest for longer. With several instances, a retry can at worst send one more transaction, which anchors nothing new. An invalid digest is HTTP 400.
 
+`POST /api/v1/notarize/batch` anchors a run of outputs. The leaves of the tree are the distinct digests of the request in ascending byte order, so the root depends only on the set of outputs, not on their order or on duplicates. The registry gets the root and nothing for the single digests: a run costs one transaction and one storage slot, whatever its size. The response has the root, the outcome of its anchoring, and one receipt per item:
+
+~~~json
+{
+  "status": "success",
+  "root": "0x03d7a8299a76ebf542ef82bf0dcdb249a83bca93ecd1a7ae1a0bd509dc591b8d",
+  "tree_size": 3,
+  "chain_id": 11155111,
+  "registry": "0x…",
+  "anchorer": "0x…",
+  "anchored_at": "2026-12-01T10:15:30Z",
+  "anchored_at_unix": 1796120130,
+  "tx_hash": "0x…",
+  "already_anchored": false,
+  "explorer_url": "https://sepolia.etherscan.io/tx/0x…",
+  "receipts": [
+    {
+      "version": 1,
+      "document_id": "invoice-002.pdf",
+      "digest": "0x4c657c5f883141bb460987e482a0f0a61cd10d57028c8a787c9ba03ac74e6873",
+      "proof": {
+        "algorithm": "rfc9162-sha256",
+        "leaf_index": 0,
+        "tree_size": 3,
+        "audit_path": [
+          "0xfdca6dcac6382576252d359ac846455d1775e9fde26dd363e5205c8326fa3d98",
+          "0x1b3ba5d1b4325a9b3816fceedc638340d0b237b59d343ea4c03f67ee93dd9162"
+        ]
+      },
+      "root": "0x03d7a8299a76ebf542ef82bf0dcdb249a83bca93ecd1a7ae1a0bd509dc591b8d",
+      "chain_id": 11155111,
+      "registry": "0x…",
+      "anchorer": "0x…",
+      "anchored_at": "2026-12-01T10:15:30Z",
+      "anchored_at_unix": 1796120130,
+      "tx_hash": "0x…",
+      "explorer_url": "https://sepolia.etherscan.io/tx/0x…"
+    }
+  ]
+}
+~~~
+
+Each receipt repeats what it needs, so that it can be saved alone next to its output: the `proof` leads from the `digest` to the `root`, with plain SHA-256, and the `root` is what the registry holds. Items with the same digest share a leaf, and each receipt keeps its own `document_id`. A request with a single digest builds a tree too: its root is not the digest. An output that must be verifiable from the file alone, without a receipt, still goes through `/notarize`. [docs/receipts.md](docs/receipts.md) has the format, a worked example, and what a receipt reveals about the other outputs of its run.
+
+A run is idempotent like a digest. The same set of digests sent again, in any order, returns HTTP 200 with `already_anchored: true`, the same root and the same receipts, now with `tx_hash: null`, and sends nothing. In an HTTP 202 the proofs are already final and only `anchored_at` is missing: send the same request again later, and store the receipts of the 200 response. An invalid digest, an empty `items` or more than 1,000 items are HTTP 400.
+
 A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTTP 429 with a `Retry-After` header. On the demo, a failed Turnstile check is HTTP 403, and a network that is not a test network is HTTP 400.
 
 `GET /api/v1/chains` lists the networks that `chain_id` can take, in order of name, each with the estimated cost of one record in USD. The estimate is 0 on a test network, where `is_free` is true; on any other network a 0 means that the estimate was not available. `GET /api/v1/demo/chains` answers in the same shape with the test networks only, read from the configuration:
@@ -298,7 +354,7 @@ A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTT
 }
 ~~~
 
-Anyone can verify a receipt without trusting Ancorhash: `anchoredAt(digest, anchorer)` on the registry returns `anchored_at_unix`.
+Anyone can verify a receipt without trusting Ancorhash: `anchoredAt(digest, anchorer)` on the registry returns `anchored_at_unix`. For a receipt of a run, the proof leads from `digest` to `root`, and `anchoredAt(root, anchorer)` returns `anchored_at_unix`. [`tools/verify_receipt.py`](tools/verify_receipt.py) checks both kinds.
 
 ---
 
