@@ -1,7 +1,10 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Ancorhash.Api.Functions;
 using Ancorhash.Api.Http;
 using Ancorhash.Core.Exceptions;
+using Ancorhash.Core.Merkle;
 using Ancorhash.Core.Services;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
@@ -16,9 +19,10 @@ namespace Ancorhash.Tests.Api;
 /// Mapping HTTP di /notarize e /notarize/batch, gli endpoint delle integrazioni,
 /// con il servizio reale e un relayer finto che segue le regole del registry: la
 /// chiave API e il suo rate limit (il controllo comune, <see cref="ApiKeyGate"/>),
-/// poi le ricevute: quella di un digest, e quelle di un run con le prove di Merkle
-/// dell'appendice B di docs/tasks/02-merkle-roots.md. Le risposte sono serializzate
-/// come nell'host (System.Text.Json, default web), per verificare il JSON esposto.
+/// poi le ricevute, con i vettori di docs/tasks/02-merkle-roots.md: quella di un
+/// solo output, che è un run di uno (appendici C e D), e quelle di un run con le
+/// prove di Merkle dell'appendice B. Le risposte sono serializzate come nell'host
+/// (System.Text.Json, default web), per verificare il JSON esposto.
 /// </summary>
 public sealed class NotarizeFunctionTests
 {
@@ -32,15 +36,19 @@ public sealed class NotarizeFunctionTests
     public NotarizeFunctionTests() => _function = CreateFunction(requestsPerMinutePerKey: 60);
 
     [Fact]
-    public async Task Notarize_NewDigest_Returns200WithASelfContainedReceipt()
+    public async Task Notarize_TheDigestOfAppendixC_AnchorsTheRootOfARunOfOne_AndReturns200WithItsReceipt()
     {
         var (status, body) = await PostAsync(_function.RunAsync, Single("fattura-42.pdf", AncorhashHex));
 
+        // Al relayer arriva un solo valore, la radice dell'appendice C: mai il digest
+        // del client così com'è.
         Assert.Equal(StatusCodes.Status200OK, status);
-        // Niente proof e niente root: qui è ancorato il digest stesso.
+        Assert.Equal(AncorhashAloneRoot, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
+
+        // La ricevuta di quell'output, con status e already_anchored.
         Assert.Equal(
             [
-                "status", "version", "document_id", "digest", "chain_id", "registry", "anchorer",
+                "status", "version", "document_id", "digest", "proof", "root", "chain_id", "registry", "anchorer",
                 "anchored_at", "anchored_at_unix", "tx_hash", "already_anchored", "explorer_url",
             ],
             Names(body));
@@ -48,6 +56,8 @@ public sealed class NotarizeFunctionTests
         Assert.Equal(1, body.GetProperty("version").GetInt32());
         Assert.Equal("fattura-42.pdf", body.GetProperty("document_id").GetString());
         Assert.Equal(AncorhashHex, body.GetProperty("digest").GetString());
+        ReceiptJson.AssertProofOfATreeOfOne(body);
+        Assert.Equal(AncorhashAloneRoot, body.GetProperty("root").GetString());
         Assert.Equal(ChainId, body.GetProperty("chain_id").GetInt32());
         Assert.Equal(FakeRegistryRelayer.Registry, body.GetProperty("registry").GetString());
         Assert.Equal(FakeRegistryRelayer.Anchorer, body.GetProperty("anchorer").GetString());
@@ -71,11 +81,78 @@ public sealed class NotarizeFunctionTests
         Assert.Equal(StatusCodes.Status200OK, firstStatus);
         Assert.Equal(StatusCodes.Status200OK, secondStatus);
         Assert.Equal(first.GetProperty("digest").GetString(), second.GetProperty("digest").GetString());
+        Assert.Equal(AncorhashAloneRoot, second.GetProperty("root").GetString());
+        Assert.True(JsonElement.DeepEquals(first.GetProperty("proof"), second.GetProperty("proof")));
         Assert.Equal(first.GetProperty("anchored_at").GetString(), second.GetProperty("anchored_at").GetString());
         Assert.Equal(JsonValueKind.Null, second.GetProperty("tx_hash").ValueKind);
         Assert.Equal(JsonValueKind.Null, second.GetProperty("explorer_url").ValueKind);
         Assert.True(second.GetProperty("already_anchored").GetBoolean());
         Assert.Equal(1, _relayer.TransactionCount);
+        Assert.All(_relayer.Calls, call => Assert.Equal(AncorhashAloneRoot, Assert.Single(call).ToString()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSameDigest_ToNotarizeAndAloneToTheBatch_IsOneRecord_WhicheverComesFirst(bool batchFirst)
+    {
+        Task<FunctionResponse> Notarize() => PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        Task<FunctionResponse> NotarizeAlone() => PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashBase64)));
+
+        var (firstStatus, first) = await (batchFirst ? NotarizeAlone() : Notarize());
+        var (secondStatus, second) = await (batchFirst ? Notarize() : NotarizeAlone());
+
+        Assert.Equal(StatusCodes.Status200OK, firstStatus);
+        Assert.Equal(StatusCodes.Status200OK, secondStatus);
+        Assert.False(first.GetProperty("already_anchored").GetBoolean());
+        Assert.True(second.GetProperty("already_anchored").GetBoolean());
+        Assert.Equal(AncorhashAloneRoot, first.GetProperty("root").GetString());
+        Assert.Equal(AncorhashAloneRoot, second.GetProperty("root").GetString());
+        Assert.Equal(1, _relayer.TransactionCount);
+    }
+
+    [Fact]
+    public async Task TheReceiptOfNotarize_IsTheOneABatchOfThatDigestAloneGives()
+    {
+        // Due registry vuoti: in entrambi il digest è nuovo, e la transazione è la prima.
+        var (_, single) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var other = CreateFunction(requestsPerMinutePerKey: 60, new FakeRegistryRelayer());
+        var (_, batch) = await PostAsync(other.RunBatchAsync, Batch(("a.pdf", AncorhashHex)));
+
+        // Un solo tipo di ricevuta: la risposta di /notarize ha in più status e already_anchored.
+        var receipt = Assert.Single(batch.GetProperty("receipts").EnumerateArray());
+        Assert.Equal(Names(receipt), Names(single).Where(name => name is not ("status" or "already_anchored")));
+        foreach (var name in Names(receipt))
+        {
+            Assert.True(JsonElement.DeepEquals(receipt.GetProperty(name), single.GetProperty(name)), name);
+        }
+    }
+
+    [Fact]
+    public async Task Notarize_TheCraftedFileOfAppendixD_RecordsTheRootOfARunOfOne_SoTheForgedReceiptPointsAtNoRecord()
+    {
+        // 65 byte, 0x01 e due hash di foglia: lo SHA-256 del file è l'hash di un nodo.
+        var crafted = Convert.FromHexString(FileThatPassesAsANode.ContentHex);
+        Assert.Equal(65, crafted.Length);
+        Assert.Equal(FileThatPassesAsANode.Digest, Hex(SHA256.HashData(crafted)));
+
+        var (status, body) = await PostAsync(_function.RunAsync, Single("crafted.bin", FileThatPassesAsANode.Digest));
+
+        Assert.Equal(StatusCodes.Status200OK, status);
+        Assert.Equal(FileThatPassesAsANode.RootOfOne, body.GetProperty("root").GetString());
+
+        // La prova della ricevuta falsa è valida: porta dal digest di un documento che
+        // l'API non ha mai visto allo SHA-256 del file.
+        using var forged = JsonDocument.Parse(FileThatPassesAsANode.ForgedReceipt(
+            ChainId, FakeRegistryRelayer.Registry, FakeRegistryRelayer.Anchorer));
+        var claimed = SHA256.HashData(Encoding.UTF8.GetBytes(FileThatPassesAsANode.ClaimedOutput.Content));
+        Assert.Equal(Hex(claimed), forged.RootElement.GetProperty("digest").GetString());
+        Assert.Equal(FileThatPassesAsANode.Digest, forged.RootElement.GetProperty("root").GetString());
+        Assert.True(MerkleTree.Verify(claimed, ReceiptJson.ProofOf(forged.RootElement), SHA256.HashData(crafted)));
+
+        // Ma quel valore al relayer non è mai arrivato: sul registry c'è la radice del
+        // run di un solo output, e la radice della ricevuta falsa non ha nessun record.
+        Assert.Equal(FileThatPassesAsANode.RootOfOne, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
     }
 
     [Fact]
@@ -92,6 +169,10 @@ public sealed class NotarizeFunctionTests
         Assert.Equal(JsonValueKind.Null, body.GetProperty("anchored_at_unix").ValueKind);
         Assert.False(body.GetProperty("already_anchored").GetBoolean());
         Assert.EndsWith(FakeRegistryRelayer.TransactionHash(1), body.GetProperty("explorer_url").GetString());
+
+        // La prova è già quella definitiva: manca solo l'orario.
+        Assert.Equal(AncorhashAloneRoot, body.GetProperty("root").GetString());
+        ReceiptJson.AssertProofOfATreeOfOne(body);
     }
 
     [Theory]
@@ -275,13 +356,7 @@ public sealed class NotarizeFunctionTests
         var receipt = Assert.Single(body.GetProperty("receipts").EnumerateArray());
         Assert.Equal(AncorhashHex, receipt.GetProperty("digest").GetString());
         Assert.Equal(AncorhashAloneRoot, receipt.GetProperty("root").GetString());
-        var proof = receipt.GetProperty("proof");
-        Assert.Equal("rfc9162-sha256", proof.GetProperty("algorithm").GetString());
-        Assert.Equal(0, proof.GetProperty("leaf_index").GetInt32());
-        Assert.Equal(1, proof.GetProperty("tree_size").GetInt32());
-        // Un array vuoto, non null: il verificatore vuole il campo.
-        Assert.Equal(JsonValueKind.Array, proof.GetProperty("audit_path").ValueKind);
-        Assert.Equal(0, proof.GetProperty("audit_path").GetArrayLength());
+        ReceiptJson.AssertProofOfATreeOfOne(receipt);
     }
 
     [Fact]
@@ -449,7 +524,9 @@ public sealed class NotarizeFunctionTests
         }
     }
 
-    private NotarizeFunction CreateFunction(int requestsPerMinutePerKey)
+    /// <param name="requestsPerMinutePerKey">Il limite di richieste al minuto per chiave API.</param>
+    /// <param name="relayer">Un altro registry finto al posto di quello del test.</param>
+    private NotarizeFunction CreateFunction(int requestsPerMinutePerKey, FakeRegistryRelayer? relayer = null)
     {
         var options = Options.Create(new BlockchainOptions
         {
@@ -466,7 +543,7 @@ public sealed class NotarizeFunctionTests
         });
 
         return new NotarizeFunction(
-            new NotarizationService(_relayer, _logs.For<NotarizationService>()),
+            new NotarizationService(relayer ?? _relayer, _logs.For<NotarizationService>()),
             TestApiKeys.Gate(requestsPerMinutePerKey, _logs.For<ApiKeyGate>()),
             options,
             _logs.For<NotarizeFunction>());
@@ -507,4 +584,7 @@ public sealed class NotarizeFunctionTests
     /// <summary>I nomi dei campi di un oggetto JSON, nell'ordine in cui sono scritti.</summary>
     private static string[] Names(JsonElement json) =>
         json.EnumerateObject().Select(property => property.Name).ToArray();
+
+    /// <summary>Un hash nella forma canonica dei digest.</summary>
+    private static string Hex(byte[] hash) => "0x" + Convert.ToHexStringLower(hash);
 }

@@ -14,7 +14,6 @@ namespace Ancorhash.Tests.Core;
 public sealed class NotarizationServiceTests
 {
     private const int ChainId = FakeRegistryRelayer.ChainId;
-    private const string OtherHex = "0x8d3a1c6f2b9e4d7a5c0b3e6f9a2d5c8b1e4f7a0d3c6b9e2f5a8d1c4b7e0f3a6d";
 
     private readonly FakeRegistryRelayer _relayer = new();
     private readonly NotarizationService _service;
@@ -27,23 +26,32 @@ public sealed class NotarizationServiceTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task NotarizeAsync_AnchorsTheParsedDigest_AndReturnsTheReceipt()
+    public async Task NotarizeAsync_AnchorsTheRootOfARunOfOne_TheOneOfAppendixC_NeverTheDigestItself()
     {
         var result = await _service.NotarizeAsync(
             new NotarizationCommand("fattura-42.pdf", AncorhashBase64, ChainId), Ct);
 
-        Assert.Equal(AncorhashHex, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
+        // Al relayer arriva un solo valore, e non è il digest del client: è la radice
+        // dell'albero che ha quel digest per unica foglia.
+        Assert.Equal(AncorhashAloneRoot, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
+        Assert.Equal(1, _relayer.TransactionCount);
+
         Assert.Equal(ChainId, result.ChainId);
         Assert.Equal(FakeRegistryRelayer.Registry, result.RegistryAddress);
         Assert.Equal(FakeRegistryRelayer.Anchorer, result.AnchorerAddress);
         Assert.False(result.IsPending);
+        Assert.Equal(AncorhashAloneRoot, result.Root.Digest.ToString());
+        Assert.Equal(_relayer.BlockTime, result.Root.AnchoredAt);
+        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), result.Root.TransactionHash);
+        Assert.False(result.Root.AlreadyAnchored);
+        Assert.Equal(1, result.TreeSize);
 
         var document = Assert.Single(result.Documents);
         Assert.Equal("fattura-42.pdf", document.DocumentId);
-        Assert.Equal(AncorhashHex, document.Anchoring.Digest.ToString());
-        Assert.Equal(_relayer.BlockTime, document.Anchoring.AnchoredAt);
-        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), document.Anchoring.TransactionHash);
-        Assert.False(document.Anchoring.AlreadyAnchored);
+        Assert.Equal(AncorhashHex, document.Digest.ToString());
+        Assert.Equal(0, document.Proof.LeafIndex);
+        Assert.Equal(1, document.Proof.TreeSize);
+        Assert.Empty(document.Proof.AuditPath);
     }
 
     [Fact]
@@ -55,13 +63,36 @@ public sealed class NotarizationServiceTests
         // Stesso file, ma nella forma Base64 di Power Automate Desktop: è lo stesso digest.
         var second = await _service.NotarizeAsync(new NotarizationCommand("a.pdf", AncorhashBase64, ChainId), Ct);
 
-        var original = Assert.Single(first.Documents).Anchoring;
-        var retry = Assert.Single(second.Documents).Anchoring;
-        Assert.False(original.AlreadyAnchored);
-        Assert.True(retry.AlreadyAnchored);
-        Assert.Null(retry.TransactionHash);
-        Assert.Equal(original.AnchoredAt, retry.AnchoredAt);
+        Assert.False(first.Root.AlreadyAnchored);
+        Assert.True(second.Root.AlreadyAnchored);
+        Assert.Null(second.Root.TransactionHash);
+        Assert.Equal(first.Root.Digest, second.Root.Digest);
+        Assert.Equal(first.Root.AnchoredAt, second.Root.AnchoredAt);
+        Assert.Equal(Describe(Assert.Single(first.Documents).Proof), Describe(Assert.Single(second.Documents).Proof));
         Assert.Equal(1, _relayer.TransactionCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADigestAlone_IsTheSameRecord_AsASingleDocumentAndAsARunOfOne_WhicheverComesFirst(bool runFirst)
+    {
+        Task<NotarizationResult> Single() =>
+            _service.NotarizeAsync(new NotarizationCommand("a.pdf", AncorhashHex, ChainId), Ct);
+        Task<NotarizationResult> Run() =>
+            _service.NotarizeBatchAsync(new BatchNotarizationCommand([new NotarizationItem("a.pdf", AncorhashHex)], ChainId), Ct);
+
+        var first = await (runFirst ? Run() : Single());
+        var second = await (runFirst ? Single() : Run());
+
+        // Lo stesso valore al relayer tutte e due le volte, e una sola transazione.
+        Assert.All(_relayer.Calls, call => Assert.Equal(AncorhashAloneRoot, Assert.Single(call).ToString()));
+        Assert.Equal(1, _relayer.TransactionCount);
+        Assert.False(first.Root.AlreadyAnchored);
+        Assert.True(second.Root.AlreadyAnchored);
+        Assert.Equal(first.Root.AnchoredAt, second.Root.AnchoredAt);
+        Assert.Equal(first.TreeSize, second.TreeSize);
+        Assert.Equal(Describe(Assert.Single(first.Documents).Proof), Describe(Assert.Single(second.Documents).Proof));
     }
 
     [Theory]
@@ -263,10 +294,13 @@ public sealed class NotarizationServiceTests
         var result = await _service.NotarizeAsync(new NotarizationCommand("a.pdf", AncorhashHex, ChainId), Ct);
 
         Assert.True(result.IsPending);
-        var anchoring = Assert.Single(result.Documents).Anchoring;
-        Assert.Null(anchoring.AnchoredAt);
-        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), anchoring.TransactionHash);
-        Assert.False(anchoring.AlreadyAnchored);
+        Assert.Equal(AncorhashAloneRoot, result.Root.Digest.ToString());
+        Assert.Null(result.Root.AnchoredAt);
+        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), result.Root.TransactionHash);
+        Assert.False(result.Root.AlreadyAnchored);
+
+        // La prova è già quella definitiva: manca solo l'orario.
+        Assert.Empty(Assert.Single(result.Documents).Proof.AuditPath);
     }
 
     [Fact]
@@ -285,13 +319,16 @@ public sealed class NotarizationServiceTests
     }
 
     [Fact]
-    public async Task NotarizeBatchAsync_WhenTheRelayerAnswersForAnotherDigest_FailsInsteadOfIssuingReceipts()
+    public async Task WhenTheRelayerAnswersForAnotherDigest_BothCommandsFail_InsteadOfIssuingReceipts()
     {
-        // Le ricevute direbbero ancorata una radice di cui il relayer non ha dato l'esito.
+        // Le ricevute direbbero ancorata una radice di cui il relayer non ha dato
+        // l'esito. Qui risponde per il digest del client, quello che non va ancorato.
         Assert.True(Digest.TryParse(AncorhashHex, out var another));
         var service = new NotarizationService(
             new AnsweringForAnotherDigest(another), NullLogger<NotarizationService>.Instance);
 
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.NotarizeAsync(new NotarizationCommand("a.pdf", AncorhashHex, ChainId), Ct));
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => service.NotarizeBatchAsync(Run(RunOfThreeOutputs.Outputs), Ct));
     }
@@ -300,7 +337,7 @@ public sealed class NotarizationServiceTests
         outputs.Select(output => new NotarizationItem(output.DocumentId, output.Digest)).ToList(),
         ChainId);
 
-    private static void AssertProvesTheRunOfAppendixB(BatchNotarizationResult result)
+    private static void AssertProvesTheRunOfAppendixB(NotarizationResult result)
     {
         Assert.Equal(RunOfThreeOutputs.Outputs.Count, result.Documents.Count);
         foreach (var (output, document) in RunOfThreeOutputs.Outputs.Zip(result.Documents))

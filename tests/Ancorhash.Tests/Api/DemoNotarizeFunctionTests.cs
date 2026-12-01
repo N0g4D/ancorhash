@@ -11,8 +11,9 @@ using static Ancorhash.Tests.TestVectors;
 namespace Ancorhash.Tests.Api;
 
 /// <summary>
-/// La demo pubblica, /demo/notarize: anonima, Turnstile prima di tutto, un digest
-/// per richiesta e solo su reti di test.
+/// La demo pubblica, /demo/notarize: anonima, Turnstile prima di tutto, un output
+/// per richiesta e solo su reti di test. Come /notarize ancora un run di uno: la
+/// radice dell'albero che ha il digest per unica foglia, mai il digest così com'è.
 /// </summary>
 public sealed class DemoNotarizeFunctionTests
 {
@@ -50,16 +51,26 @@ public sealed class DemoNotarizeFunctionTests
     }
 
     [Fact]
-    public async Task NewDigestOnATestnet_Returns200WithTheSameReceiptAsTheApi_WithoutAnApiKey()
+    public async Task TheDigestOfAppendixC_OnATestnet_AnchorsTheRootOfARunOfOne_AndReturns200WithTheSameReceiptAsTheApi_WithoutAnApiKey()
     {
         var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashBase64, Sepolia));
 
+        // Al relayer arriva un solo valore, la radice dell'appendice C.
         Assert.Equal(StatusCodes.Status200OK, status);
+        Assert.Equal(AncorhashAloneRoot, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
+
+        Assert.Equal(
+            [
+                "status", "version", "document_id", "digest", "proof", "root", "chain_id", "registry", "anchorer",
+                "anchored_at", "anchored_at_unix", "tx_hash", "already_anchored", "explorer_url",
+            ],
+            body.EnumerateObject().Select(property => property.Name));
         Assert.Equal("success", body.GetProperty("status").GetString());
         Assert.Equal(1, body.GetProperty("version").GetInt32());
-        Assert.False(body.TryGetProperty("proof", out _));
         Assert.Equal("report.pdf", body.GetProperty("document_id").GetString());
         Assert.Equal(AncorhashHex, body.GetProperty("digest").GetString());
+        ReceiptJson.AssertProofOfATreeOfOne(body);
+        Assert.Equal(AncorhashAloneRoot, body.GetProperty("root").GetString());
         Assert.Equal(FakeRegistryRelayer.Anchorer, body.GetProperty("anchorer").GetString());
         Assert.Equal("2026-11-22T10:15:30Z", body.GetProperty("anchored_at").GetString());
         Assert.Equal(FakeRegistryRelayer.TransactionHash(1), body.GetProperty("tx_hash").GetString());
@@ -76,7 +87,9 @@ public sealed class DemoNotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status200OK, status);
         Assert.True(body.GetProperty("already_anchored").GetBoolean());
+        Assert.Equal(AncorhashAloneRoot, body.GetProperty("root").GetString());
         Assert.Equal(1, _relayer.TransactionCount);
+        Assert.All(_relayer.Calls, call => Assert.Equal(AncorhashAloneRoot, Assert.Single(call).ToString()));
     }
 
     [Theory]

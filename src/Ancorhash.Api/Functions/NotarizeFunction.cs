@@ -14,15 +14,17 @@ namespace Ancorhash.Api.Functions;
 
 /// <summary>
 /// POST /api/v1/notarize e POST /api/v1/notarize/batch — le API delle integrazioni
-/// (bot, flussi RPA, agent): ancorano su AncorhashRegistry digest calcolati lato client.
-/// /notarize ancora il digest stesso. /notarize/batch ancora un run di documenti con
-/// un solo record, la radice dell'albero di Merkle dei loro digest, e restituisce
-/// una ricevuta per documento con la prova di inclusione: i singoli digest non
-/// vanno sul registry.
-/// Idempotenti: un digest già ancorato, o un run con gli stessi digest, è un 200 con
-/// l'orario originale, mai un errore. 202 se la transazione è partita ma la receipt
-/// non è arrivata in tempo: ripetere la stessa richiesta è sicuro e restituisce
-/// l'orario di ancoraggio.
+/// (bot, flussi RPA, agent): ricevono digest calcolati lato client e ancorano su
+/// AncorhashRegistry la radice dell'albero di Merkle di quei digest (RFC 9162,
+/// SHA-256), mai un digest così com'è. /notarize/batch ancora un run di documenti
+/// con un solo record e restituisce una ricevuta per documento con la prova di
+/// inclusione. /notarize ancora un run di un solo documento: la radice è
+/// SHA-256(0x00 || digest), e la risposta è la ricevuta di quel documento. Un digest
+/// mandato a /notarize, alla demo o da solo a /notarize/batch è lo stesso record.
+/// Idempotenti: un documento già ancorato, o un run con gli stessi digest, è un 200
+/// con l'orario originale, mai un errore. 202 se la transazione è partita ma la
+/// receipt non è arrivata in tempo: ripetere la stessa richiesta è sicuro e
+/// restituisce l'orario di ancoraggio.
 /// Autenticazione: header X-Api-Key e rate limit per chiave, con il controllo
 /// comune agli endpoint delle integrazioni (<see cref="ApiKeyGate"/>): il trigger è
 /// anonimo, la chiave la verifica il codice e non l'host. Niente Turnstile: i client
@@ -60,7 +62,7 @@ public sealed class NotarizeFunction(
         return await RespondAsync(
             "Notarize",
             () => notarizationService.NotarizeAsync(command, cancellationToken),
-            (result, explorerUrl) => NotarizeHttpResponse.From(result, result.Documents[0], explorerUrl),
+            NotarizeHttpResponse.From,
             blockchainOptions.Value,
             logger);
     }

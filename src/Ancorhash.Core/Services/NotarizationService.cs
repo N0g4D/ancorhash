@@ -8,9 +8,18 @@ namespace Ancorhash.Core.Services;
 
 /// <summary>
 /// Orchestrazione della notarizzazione: validazione strict dei comandi (nessun
-/// dato sporco raggiunge la blockchain) e delega al relayer. Un digest solo viene
-/// ancorato così com'è. Di un run viene ancorata solo la radice dell'albero di
-/// Merkle dei suoi digest, e ogni documento riceve la sua prova di inclusione.
+/// dato sporco raggiunge la blockchain) e delega al relayer. Ogni record è la
+/// radice di un albero di Merkle di RFC 9162: quella dei digest di un run, oppure,
+/// per un documento solo, quella dell'albero che ha il suo digest per unica foglia.
+/// Ogni documento riceve la sua prova di inclusione.
+/// <para>
+/// Il digest di un client non va mai al relayer così com'è. Il registry non
+/// distingue una radice dallo SHA-256 di un file: un file di 65 byte fatto di 0x01
+/// e di due hash ha per SHA-256 l'hash di un nodo, e con quel digest come record chi
+/// ha scritto il file mostrerebbe una ricevuta con una prova inventata per un
+/// documento a sua scelta. Dietro il prefisso 0x00 di una foglia, lo SHA-256 di un
+/// file non può passare per un nodo (decisione 4 di docs/tasks/02-merkle-roots.md).
+/// </para>
 /// </summary>
 public sealed class NotarizationService(
     IBlockchainRelayer blockchainRelayer,
@@ -35,10 +44,11 @@ public sealed class NotarizationService(
         var document = Parse(command.DocumentId, command.DocumentHash, fieldPrefix: string.Empty);
         ValidateChainId(command.ChainId);
 
-        return AnchorAsync(command.ChainId, [document], cancellationToken);
+        // Un run di un solo documento, per la stessa strada dei run.
+        return AnchorRunAsync(command.ChainId, [document], cancellationToken);
     }
 
-    public async Task<BatchNotarizationResult> NotarizeBatchAsync(
+    public Task<NotarizationResult> NotarizeBatchAsync(
         BatchNotarizationCommand command,
         CancellationToken cancellationToken = default)
     {
@@ -55,20 +65,34 @@ public sealed class NotarizationService(
             .ToList();
         ValidateChainId(command.ChainId);
 
+        return AnchorRunAsync(command.ChainId, documents, cancellationToken);
+    }
+
+    /// <summary>
+    /// Ancora un run, di uno o più documenti: costruisce l'albero dei loro digest e
+    /// manda al relayer la sola radice. È l'unico punto da cui il servizio chiama il
+    /// relayer, e gli passa sempre una radice.
+    /// </summary>
+    private async Task<NotarizationResult> AnchorRunAsync(
+        int chainId,
+        IReadOnlyList<(string DocumentId, Digest Digest)> documents,
+        CancellationToken cancellationToken)
+    {
         // Le foglie sono i digest distinti in ordine crescente di byte: la radice
         // dipende solo dall'insieme dei documenti. Lo stesso run in un altro ordine,
         // o con dei duplicati, dà la stessa radice, che il relayer trova già ancorata.
+        // Con un digest solo la radice è il suo hash di foglia, SHA-256(0x00 || digest).
         var leaves = documents.Select(document => document.Digest).Distinct().Order().ToArray();
         var tree = MerkleTree.Build(leaves.Select(leaf => leaf.ToArray()).ToArray());
         var root = Digest.FromBytes(tree.Root.Span);
 
         logger.LogInformation(
-            "NotarizeBatch: avvio per {DocumentCount} documenti su chain {ChainId}: {LeafCount} digest distinti sotto la radice {Root}",
-            documents.Count, command.ChainId, leaves.Length, root.ToString());
+            "Notarize: avvio per {DocumentCount} documenti su chain {ChainId}: {LeafCount} digest distinti sotto la radice {Root}",
+            documents.Count, chainId, leaves.Length, root.ToString());
 
-        // Sul registry va un solo digest, la radice: i digest dei documenti no.
+        // Sul registry va un solo valore, la radice: i digest dei documenti no.
         var outcome = await blockchainRelayer
-            .AnchorAsync(command.ChainId, [root], cancellationToken)
+            .AnchorAsync(chainId, [root], cancellationToken)
             .ConfigureAwait(false);
 
         // Il relayer promette l'esito del digest richiesto: con quello di un altro, le
@@ -88,56 +112,20 @@ public sealed class NotarizationService(
         // Una ricevuta per documento, nell'ordine della richiesta: i documenti con
         // lo stesso digest condividono la foglia, e ognuno tiene il suo identificativo.
         var notarized = documents
-            .Select(document => new BatchNotarizedDocument(
+            .Select(document => new NotarizedDocument(
                 document.DocumentId, document.Digest, proofs[document.Digest]))
             .ToList();
 
         logger.LogInformation(
-            "NotarizeBatch: completata su chain {ChainId}: radice {Root} {Outcome}",
+            "Notarize: completata su chain {ChainId}: radice {Root} {Outcome}",
             outcome.ChainId,
             root.ToString(),
             anchoring.IsPending ? "in attesa di conferma"
                 : anchoring.AlreadyAnchored ? "già ancorata"
                 : "ancorata ora");
 
-        return new BatchNotarizationResult(
-            outcome.ChainId, outcome.RegistryAddress, outcome.AnchorerAddress, anchoring, tree.Size, notarized);
-    }
-
-    private async Task<NotarizationResult> AnchorAsync(
-        int chainId,
-        IReadOnlyList<(string DocumentId, Digest Digest)> documents,
-        CancellationToken cancellationToken)
-    {
-        logger.LogInformation(
-            "Notarize: avvio per {DocumentCount} documenti su chain {ChainId}",
-            documents.Count, chainId);
-
-        var outcome = await blockchainRelayer
-            .AnchorAsync(chainId, documents.Select(document => document.Digest).ToArray(), cancellationToken)
-            .ConfigureAwait(false);
-
-        // Il relayer promette un esito per digest, nello stesso ordine: se così
-        // non fosse, abbinare per posizione darebbe a un documento l'esito di un altro.
-        if (outcome.Results.Count != documents.Count)
-        {
-            throw new InvalidOperationException(
-                $"Il relayer ha restituito {outcome.Results.Count} esiti per {documents.Count} digest.");
-        }
-
-        var notarized = documents
-            .Zip(outcome.Results, (document, anchoring) => new NotarizedDocument(document.DocumentId, anchoring))
-            .ToList();
-
-        logger.LogInformation(
-            "Notarize: completata su chain {ChainId}: {AnchoredCount} ancorati ora, {ExistingCount} già ancorati, {PendingCount} in attesa di conferma",
-            chainId,
-            notarized.Count(document => document.Anchoring is { AlreadyAnchored: false, IsPending: false }),
-            notarized.Count(document => document.Anchoring.AlreadyAnchored),
-            notarized.Count(document => document.Anchoring.IsPending));
-
         return new NotarizationResult(
-            outcome.ChainId, outcome.RegistryAddress, outcome.AnchorerAddress, notarized);
+            outcome.ChainId, outcome.RegistryAddress, outcome.AnchorerAddress, anchoring, tree.Size, notarized);
     }
 
     private static (string DocumentId, Digest Digest) Parse(

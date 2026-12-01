@@ -14,8 +14,10 @@ using static Ancorhash.Api.Http.NotarizationHttp;
 namespace Ancorhash.Api.Functions;
 
 /// <summary>
-/// POST /api/v1/demo/notarize — la demo pubblica della web app: un digest per
+/// POST /api/v1/demo/notarize — la demo pubblica della web app: un output per
 /// richiesta, e solo su reti di test (IsTestnet = true), dove il gas non vale niente.
+/// Come /api/v1/notarize ancora un run di uno, la radice SHA-256(0x00 || digest), e
+/// non il digest così com'è.
 /// Anonima e senza chiave API, perché una chiave nel bundle del browser sarebbe
 /// pubblica: la proteggono il rate limit per IP del <see cref="Middleware.RateLimitingMiddleware"/>
 /// e Cloudflare Turnstile, verificato prima di ogni validazione di dominio. Stessa
@@ -70,7 +72,7 @@ public sealed class DemoNotarizeFunction(
         return await RespondAsync(
             "DemoNotarize",
             () => notarizationService.NotarizeAsync(command, cancellationToken),
-            (result, explorerUrl) => NotarizeHttpResponse.From(result, result.Documents[0], explorerUrl),
+            NotarizeHttpResponse.From,
             blockchainOptions.Value,
             logger);
     }

@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using Ancorhash.Core.Models;
+
 namespace Ancorhash.Tests;
 
 /// <summary>
@@ -54,6 +57,76 @@ internal static class RunOfThreeOutputs
             LeafIndex: 2,
             ["0x230cbcf07481bcfb0d3abcbcd9b2a17cd0ba19231ff9c1730dda853c3385cb3d"]),
     ];
+}
+
+/// <summary>
+/// Il run di un solo output: quello che l'API registra per un digest mandato da
+/// solo (decisione 4 di docs/tasks/02-merkle-roots.md).
+/// </summary>
+internal static class RunOfOne
+{
+    /// <summary>
+    /// La radice dell'albero che ha il digest come unica foglia, cioè
+    /// <c>SHA-256(0x00 || digest)</c>: calcolata qui con il solo SHA-256, senza
+    /// l'albero del codice sotto test.
+    /// </summary>
+    public static Digest RootOf(Digest digest) =>
+        Digest.FromBytes(SHA256.HashData([0x00, .. digest.ToArray()]));
+}
+
+/// <summary>
+/// Appendice D di docs/tasks/02-merkle-roots.md: un file che passa per un nodo.
+/// Sono 65 byte: 0x01, poi gli hash di foglia dei primi due digest dell'appendice
+/// B. Il suo SHA-256 è quindi l'hash del nodo sopra quelle due foglie, cioè la
+/// radice dell'albero di quei due digest. Se il registry avesse quel digest così
+/// com'è, la ricevuta falsa proverebbe un documento che l'anchorer non ha mai
+/// visto. Con il run di un solo output il registry ha <see cref="RootOfOne"/>, e
+/// della radice falsa non c'è nessun record.
+/// </summary>
+internal static class FileThatPassesAsANode
+{
+    /// <summary>Il contenuto del file, in esadecimale.</summary>
+    public const string ContentHex =
+        "01"
+        + "8004565c9c44efd938f02224a6c1f8c261631f6134e833a8ce0af466735ffe9c"
+        + "fdca6dcac6382576252d359ac846455d1775e9fde26dd363e5205c8326fa3d98";
+
+    /// <summary>Lo SHA-256 del file: la radice che la ricevuta falsa dichiara.</summary>
+    public const string Digest = "0x230cbcf07481bcfb0d3abcbcd9b2a17cd0ba19231ff9c1730dda853c3385cb3d";
+
+    /// <summary>La radice del run di un solo output: quello che l'API registra per il file.</summary>
+    public const string RootOfOne = "0x1427e93e4d61883fbcd24528a7b8daf68c63ca924a76356fed4212e206abfa0f";
+
+    /// <summary>
+    /// Il documento che la ricevuta falsa dà per ancorato: l'output
+    /// <c>invoice-002.pdf contents</c> dell'appendice B, che qui nessuno ha mai
+    /// mandato all'API.
+    /// </summary>
+    public static RunOutput ClaimedOutput => RunOfThreeOutputs.Outputs[1];
+
+    /// <summary>
+    /// La ricevuta falsa, così com'è nell'appendice: dice che il documento era in un
+    /// run di due con quella radice. Rete, registry e anchorer sono quelli del test.
+    /// </summary>
+    public static string ForgedReceipt(int chainId, string registry, string anchorer) => $$"""
+        {
+          "version": 1,
+          "document_id": "never-anchored.pdf",
+          "digest": "0x4c657c5f883141bb460987e482a0f0a61cd10d57028c8a787c9ba03ac74e6873",
+          "proof": {
+            "algorithm": "rfc9162-sha256",
+            "leaf_index": 0,
+            "tree_size": 2,
+            "audit_path": [
+              "0xfdca6dcac6382576252d359ac846455d1775e9fde26dd363e5205c8326fa3d98"
+            ]
+          },
+          "root": "0x230cbcf07481bcfb0d3abcbcd9b2a17cd0ba19231ff9c1730dda853c3385cb3d",
+          "chain_id": {{chainId}},
+          "registry": "{{registry}}",
+          "anchorer": "{{anchorer}}"
+        }
+        """;
 }
 
 /// <summary>Un output di un run di prova.</summary>

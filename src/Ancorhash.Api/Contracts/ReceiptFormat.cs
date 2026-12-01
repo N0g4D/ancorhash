@@ -3,9 +3,9 @@ using System.Globalization;
 namespace Ancorhash.Api.Contracts;
 
 /// <summary>
-/// Quello che le ricevute hanno in comune, di un solo digest e di un run: la
-/// versione del formato, descritto in docs/receipts.md, e la forma di orari, hash
-/// e link. tools/verify_receipt.py legge questo formato.
+/// Il formato delle ricevute, uno solo per un output solo e per un output di un
+/// run: la versione, descritta in docs/receipts.md, e la forma di orari, hash e
+/// link. tools/verify_receipt.py legge questo formato, e lo definisce.
 /// </summary>
 internal static class ReceiptFormat
 {

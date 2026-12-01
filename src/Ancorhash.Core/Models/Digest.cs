@@ -5,8 +5,10 @@ using System.Runtime.CompilerServices;
 namespace Ancorhash.Core.Models;
 
 /// <summary>
-/// Digest di 32 byte da ancorare sul registry: di norma lo SHA-256 di un file,
-/// calcolato dal client. Il backend non vede mai il contenuto, solo questi byte.
+/// Digest di 32 byte: lo SHA-256 di un file, calcolato dal client, oppure la radice
+/// di un albero di Merkle di quei digest. Sul registry va solo la radice, mai il
+/// digest di un client così com'è. Il backend non vede mai il contenuto di un file,
+/// solo questi byte.
 /// </summary>
 /// <remarks>
 /// Forme accettate in ingresso: 64 caratteri esadecimali, con o senza prefisso

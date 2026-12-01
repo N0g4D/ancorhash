@@ -64,7 +64,7 @@ public sealed class RunAnchoringTests(AnvilFixture anvil)
             Assert.Equal(root.ToString(), receipt.GetProperty("root").GetString());
             Assert.Equal(anchoredAt, receipt.GetProperty("anchored_at_unix").GetInt64());
             Assert.Equal(transactionHash, receipt.GetProperty("tx_hash").GetString());
-            Assert.True(MerkleTree.Verify(digest.ToArray(), ProofOf(receipt), root.ToArray()));
+            Assert.True(MerkleTree.Verify(digest.ToArray(), ReceiptJson.ProofOf(receipt), root.ToArray()));
             Assert.Equal(0L, await anvil.GetAnchoredAtAsync(digest, anvil.RelayerAddress));
         }
     }
@@ -170,7 +170,7 @@ public sealed class RunAnchoringTests(AnvilFixture anvil)
         {
             Assert.Equal(JsonValueKind.Null, early.GetProperty("anchored_at_unix").ValueKind);
             Assert.True(JsonElement.DeepEquals(early.GetProperty("proof"), final.GetProperty("proof")));
-            Assert.True(MerkleTree.Verify(digest.ToArray(), ProofOf(early), root.ToArray()));
+            Assert.True(MerkleTree.Verify(digest.ToArray(), ReceiptJson.ProofOf(early), root.ToArray()));
             Assert.Equal(anchoredAt, final.GetProperty("anchored_at_unix").GetInt64());
         }
     }
@@ -189,19 +189,6 @@ public sealed class RunAnchoringTests(AnvilFixture anvil)
                 chain_id = ChainId,
             },
             TestApiKeys.Header);
-
-    /// <summary>La prova di una ricevuta, riletta dal JSON come farebbe un verificatore.</summary>
-    private static MerkleProof ProofOf(JsonElement receipt)
-    {
-        var proof = receipt.GetProperty("proof");
-        Assert.Equal(MerkleTree.Algorithm, proof.GetProperty("algorithm").GetString());
-        return new MerkleProof(
-            proof.GetProperty("leaf_index").GetInt32(),
-            proof.GetProperty("tree_size").GetInt32(),
-            proof.GetProperty("audit_path").EnumerateArray()
-                .Select(element => (ReadOnlyMemory<byte>)Convert.FromHexString(element.GetString()![2..]))
-                .ToArray());
-    }
 
     private static Digest ParseDigest(JsonElement json) =>
         Digest.TryParse(json.GetString(), out var digest)

@@ -4,11 +4,18 @@ namespace Ancorhash.Core.Abstractions;
 
 /// <summary>
 /// Caso d'uso di notarizzazione: valida i comandi e delega l'ancoraggio al relayer.
+/// Ogni record è la radice di un albero di Merkle (RFC 9162, SHA-256), anche per un
+/// documento solo: il digest di un client non viene mai ancorato così com'è.
 /// Idempotente: un documento già notarizzato è un successo con l'orario originale.
 /// </summary>
 public interface INotarizationService
 {
-    /// <summary>Notarizza un singolo documento.</summary>
+    /// <summary>
+    /// Notarizza un singolo documento come un run di uno: il record è la radice
+    /// dell'albero che ha il suo digest per unica foglia,
+    /// <c>SHA-256(0x00 || digest)</c>. È lo stesso record di un run che contiene
+    /// solo quel digest.
+    /// </summary>
     /// <exception cref="Exceptions.NotarizationValidationException">Comando non valido.</exception>
     /// <exception cref="Exceptions.UnsupportedChainException">Chain id non configurato.</exception>
     /// <exception cref="Exceptions.BlockchainUnavailableException">Nodo RPC non raggiungibile.</exception>
@@ -29,7 +36,7 @@ public interface INotarizationService
     /// <exception cref="Exceptions.UnsupportedChainException">Chain id non configurato.</exception>
     /// <exception cref="Exceptions.BlockchainUnavailableException">Nodo RPC non raggiungibile.</exception>
     /// <exception cref="Exceptions.BlockchainTransactionException">Transazione rifiutata dopo i retry, o revertita.</exception>
-    Task<BatchNotarizationResult> NotarizeBatchAsync(
+    Task<NotarizationResult> NotarizeBatchAsync(
         BatchNotarizationCommand command,
         CancellationToken cancellationToken = default);
 }
