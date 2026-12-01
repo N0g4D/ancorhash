@@ -44,12 +44,13 @@ internal static class NotarizationHttp
     /// Esegue la notarizzazione e mappa l'esito: 200 se tutto è on-chain, 202 se
     /// qualcosa attende la conferma, e gli errori di dominio sui codici HTTP.
     /// </summary>
-    public static async Task<IActionResult> RespondAsync(
+    public static async Task<IActionResult> RespondAsync<TResult>(
         string operation,
-        Func<Task<NotarizationResult>> notarize,
-        Func<NotarizationResult, string?, object> toResponse,
+        Func<Task<TResult>> notarize,
+        Func<TResult, string?, object> toResponse,
         BlockchainOptions blockchainOptions,
         ILogger logger)
+        where TResult : INotarizationResult
     {
         try
         {

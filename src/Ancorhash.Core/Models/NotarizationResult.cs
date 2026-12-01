@@ -12,7 +12,7 @@ public sealed record NotarizationResult(
     int ChainId,
     string RegistryAddress,
     string AnchorerAddress,
-    IReadOnlyList<NotarizedDocument> Documents)
+    IReadOnlyList<NotarizedDocument> Documents) : INotarizationResult
 {
     /// <summary>True se almeno un digest attende ancora la conferma della sua transazione.</summary>
     public bool IsPending => Documents.Any(document => document.Anchoring.IsPending);

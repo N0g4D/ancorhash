@@ -16,8 +16,9 @@ namespace Ancorhash.Tests.Api;
 /// Mapping HTTP di /notarize e /notarize/batch, gli endpoint delle integrazioni,
 /// con il servizio reale e un relayer finto che segue le regole del registry: la
 /// chiave API e il suo rate limit (il controllo comune, <see cref="ApiKeyGate"/>),
-/// poi le ricevute. Le risposte sono serializzate come nell'host (System.Text.Json,
-/// default web), per verificare il JSON esposto.
+/// poi le ricevute: quella di un digest, e quelle di un run con le prove di Merkle
+/// dell'appendice B di docs/tasks/02-merkle-roots.md. Le risposte sono serializzate
+/// come nell'host (System.Text.Json, default web), per verificare il JSON esposto.
 /// </summary>
 public sealed class NotarizeFunctionTests
 {
@@ -36,7 +37,15 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunAsync, Single("fattura-42.pdf", AncorhashHex));
 
         Assert.Equal(StatusCodes.Status200OK, status);
+        // Niente proof e niente root: qui è ancorato il digest stesso.
+        Assert.Equal(
+            [
+                "status", "version", "document_id", "digest", "chain_id", "registry", "anchorer",
+                "anchored_at", "anchored_at_unix", "tx_hash", "already_anchored", "explorer_url",
+            ],
+            Names(body));
         Assert.Equal("success", body.GetProperty("status").GetString());
+        Assert.Equal(1, body.GetProperty("version").GetInt32());
         Assert.Equal("fattura-42.pdf", body.GetProperty("document_id").GetString());
         Assert.Equal(AncorhashHex, body.GetProperty("digest").GetString());
         Assert.Equal(ChainId, body.GetProperty("chain_id").GetInt32());
@@ -144,60 +153,196 @@ public sealed class NotarizeFunctionTests
     }
 
     [Fact]
-    public async Task NotarizeBatch_AnchorsEveryItemInOneTransaction_InTheRequestedOrder()
+    public async Task NotarizeBatch_TheRunOfAppendixB_Returns200WithTheRoot_AndOneReceiptPerItemInTheRequestedOrder()
     {
-        var payload = Batch(("a.pdf", AncorhashHex), ("b.pdf", OtherHex), ("a-copia.pdf", AncorhashBase64));
+        _relayer.BlockTime = new DateTimeOffset(2026, 12, 1, 10, 15, 30, TimeSpan.Zero);
+
+        var (status, body) = await PostAsync(_function.RunBatchAsync, Batch(RunOfThreeOutputs.Outputs));
+
+        // Una transazione, e al relayer solo la radice.
+        Assert.Equal(StatusCodes.Status200OK, status);
+        Assert.Equal(1, _relayer.TransactionCount);
+        Assert.Equal(RunOfThreeOutputs.Root, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
+
+        Assert.Equal(
+            [
+                "status", "root", "tree_size", "chain_id", "registry", "anchorer", "anchored_at",
+                "anchored_at_unix", "tx_hash", "already_anchored", "explorer_url", "receipts",
+            ],
+            Names(body));
+        Assert.Equal("success", body.GetProperty("status").GetString());
+        Assert.Equal(RunOfThreeOutputs.Root, body.GetProperty("root").GetString());
+        Assert.Equal(RunOfThreeOutputs.TreeSize, body.GetProperty("tree_size").GetInt32());
+        Assert.Equal(ChainId, body.GetProperty("chain_id").GetInt32());
+        Assert.Equal(FakeRegistryRelayer.Registry, body.GetProperty("registry").GetString());
+        Assert.Equal(FakeRegistryRelayer.Anchorer, body.GetProperty("anchorer").GetString());
+        Assert.Equal("2026-12-01T10:15:30Z", body.GetProperty("anchored_at").GetString());
+        Assert.Equal(1796120130, body.GetProperty("anchored_at_unix").GetInt64());
+        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), body.GetProperty("tx_hash").GetString());
+        Assert.False(body.GetProperty("already_anchored").GetBoolean());
+        Assert.Equal(
+            "https://sepolia.etherscan.io/tx/" + FakeRegistryRelayer.TransactionHash(1),
+            body.GetProperty("explorer_url").GetString());
+
+        // Ogni ricevuta ripete quello che serve a verificarla da sola, accanto al suo output.
+        var receipts = body.GetProperty("receipts").EnumerateArray().ToList();
+        Assert.Equal(RunOfThreeOutputs.Outputs.Count, receipts.Count);
+        foreach (var (output, receipt) in RunOfThreeOutputs.Outputs.Zip(receipts))
+        {
+            Assert.Equal(
+                [
+                    "version", "document_id", "digest", "proof", "root", "chain_id", "registry", "anchorer",
+                    "anchored_at", "anchored_at_unix", "tx_hash", "explorer_url",
+                ],
+                Names(receipt));
+            Assert.Equal(1, receipt.GetProperty("version").GetInt32());
+            Assert.Equal(output.DocumentId, receipt.GetProperty("document_id").GetString());
+            Assert.Equal(output.Digest, receipt.GetProperty("digest").GetString());
+            AssertProof(output, receipt.GetProperty("proof"));
+            Assert.Equal(RunOfThreeOutputs.Root, receipt.GetProperty("root").GetString());
+            Assert.Equal(ChainId, receipt.GetProperty("chain_id").GetInt32());
+            Assert.Equal(FakeRegistryRelayer.Registry, receipt.GetProperty("registry").GetString());
+            Assert.Equal(FakeRegistryRelayer.Anchorer, receipt.GetProperty("anchorer").GetString());
+            Assert.Equal("2026-12-01T10:15:30Z", receipt.GetProperty("anchored_at").GetString());
+            Assert.Equal(1796120130, receipt.GetProperty("anchored_at_unix").GetInt64());
+            Assert.Equal(FakeRegistryRelayer.TransactionHash(1), receipt.GetProperty("tx_hash").GetString());
+            Assert.Equal(
+                "https://sepolia.etherscan.io/tx/" + FakeRegistryRelayer.TransactionHash(1),
+                receipt.GetProperty("explorer_url").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task NotarizeBatch_SameRunInAnotherOrderAndWithADuplicate_Returns200AlreadyAnchored_WithTheSameRootAndReceipts()
+    {
+        var (first, second, third) = (RunOfThreeOutputs.Outputs[0], RunOfThreeOutputs.Outputs[1], RunOfThreeOutputs.Outputs[2]);
+        var (_, original) = await PostAsync(_function.RunBatchAsync, Batch([first, second, third]));
+        _relayer.BlockTime = _relayer.BlockTime.AddMinutes(5);
+
+        // Un altro ordine, e lo stesso file due volte: con un altro nome e in Base64.
+        var (status, retry) = await PostAsync(
+            _function.RunBatchAsync,
+            Batch(
+                (third.DocumentId, third.Digest),
+                (first.DocumentId, first.Digest),
+                ("copia-della-001.pdf", Convert.ToBase64String(Convert.FromHexString(first.Digest[2..]))),
+                (second.DocumentId, second.Digest)));
+
+        Assert.Equal(StatusCodes.Status200OK, status);
+        Assert.Equal(1, _relayer.TransactionCount);
+        Assert.Equal("success", retry.GetProperty("status").GetString());
+        Assert.True(retry.GetProperty("already_anchored").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, retry.GetProperty("tx_hash").ValueKind);
+        Assert.Equal(JsonValueKind.Null, retry.GetProperty("explorer_url").ValueKind);
+        Assert.Equal(RunOfThreeOutputs.Root, retry.GetProperty("root").GetString());
+        Assert.Equal(RunOfThreeOutputs.TreeSize, retry.GetProperty("tree_size").GetInt32());
+        Assert.Equal(original.GetProperty("anchored_at").GetString(), retry.GetProperty("anchored_at").GetString());
+
+        // Una ricevuta per elemento, nell'ordine di questa richiesta. I due elementi
+        // con lo stesso digest condividono la foglia, e ognuno tiene il suo document_id.
+        var receipts = retry.GetProperty("receipts").EnumerateArray().ToList();
+        Assert.Equal(
+            [third.DocumentId, first.DocumentId, "copia-della-001.pdf", second.DocumentId],
+            receipts.Select(receipt => receipt.GetProperty("document_id").GetString()));
+        foreach (var (output, receipt) in new[] { third, first, first, second }.Zip(receipts))
+        {
+            // La stessa ricevuta del primo run, salvo la transazione: già ancorata, nessuna.
+            var issued = original.GetProperty("receipts").EnumerateArray()
+                .Single(other => other.GetProperty("digest").GetString() == output.Digest);
+            Assert.Equal(output.Digest, receipt.GetProperty("digest").GetString());
+            AssertProof(output, receipt.GetProperty("proof"));
+            foreach (var same in new[] { "version", "proof", "root", "chain_id", "registry", "anchorer", "anchored_at", "anchored_at_unix" })
+            {
+                Assert.True(
+                    JsonElement.DeepEquals(issued.GetProperty(same), receipt.GetProperty(same)),
+                    $"{same} di {output.DocumentId}");
+            }
+
+            Assert.Equal(JsonValueKind.Null, receipt.GetProperty("tx_hash").ValueKind);
+            Assert.Equal(JsonValueKind.Null, receipt.GetProperty("explorer_url").ValueKind);
+        }
+    }
+
+    [Fact]
+    public async Task NotarizeBatch_OfOneItem_AnchorsTheRootOfAppendixC_WithAnEmptyAuditPath()
+    {
+        var (status, body) = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashBase64)));
+
+        Assert.Equal(StatusCodes.Status200OK, status);
+        Assert.Equal(AncorhashAloneRoot, Assert.Single(Assert.Single(_relayer.Calls)).ToString());
+        Assert.Equal(AncorhashAloneRoot, body.GetProperty("root").GetString());
+        Assert.Equal(1, body.GetProperty("tree_size").GetInt32());
+        var receipt = Assert.Single(body.GetProperty("receipts").EnumerateArray());
+        Assert.Equal(AncorhashHex, receipt.GetProperty("digest").GetString());
+        Assert.Equal(AncorhashAloneRoot, receipt.GetProperty("root").GetString());
+        var proof = receipt.GetProperty("proof");
+        Assert.Equal("rfc9162-sha256", proof.GetProperty("algorithm").GetString());
+        Assert.Equal(0, proof.GetProperty("leaf_index").GetInt32());
+        Assert.Equal(1, proof.GetProperty("tree_size").GetInt32());
+        // Un array vuoto, non null: il verificatore vuole il campo.
+        Assert.Equal(JsonValueKind.Array, proof.GetProperty("audit_path").ValueKind);
+        Assert.Equal(0, proof.GetProperty("audit_path").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task NotarizeBatch_WhenTheReceiptIsLate_Returns202_WithTheProofsAlreadyFinalAndNoTimeYet()
+    {
+        _relayer.LeaveTransactionsPending = true;
+
+        var (status, body) = await PostAsync(_function.RunBatchAsync, Batch(RunOfThreeOutputs.Outputs));
+
+        Assert.Equal(StatusCodes.Status202Accepted, status);
+        Assert.Equal("pending", body.GetProperty("status").GetString());
+        Assert.Equal(RunOfThreeOutputs.Root, body.GetProperty("root").GetString());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("anchored_at").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("anchored_at_unix").ValueKind);
+        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), body.GetProperty("tx_hash").GetString());
+        Assert.False(body.GetProperty("already_anchored").GetBoolean());
+        Assert.EndsWith(FakeRegistryRelayer.TransactionHash(1), body.GetProperty("explorer_url").GetString());
+
+        var receipts = body.GetProperty("receipts").EnumerateArray().ToList();
+        Assert.Equal(RunOfThreeOutputs.Outputs.Count, receipts.Count);
+        foreach (var (output, receipt) in RunOfThreeOutputs.Outputs.Zip(receipts))
+        {
+            AssertProof(output, receipt.GetProperty("proof"));
+            Assert.Equal(RunOfThreeOutputs.Root, receipt.GetProperty("root").GetString());
+            Assert.Equal(JsonValueKind.Null, receipt.GetProperty("anchored_at").ValueKind);
+            Assert.Equal(JsonValueKind.Null, receipt.GetProperty("anchored_at_unix").ValueKind);
+            Assert.Equal(FakeRegistryRelayer.TransactionHash(1), receipt.GetProperty("tx_hash").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task NotarizeBatch_OfOneThousandItems_Returns200WithOneThousandReceiptsUnderOneRoot()
+    {
+        var payload = Batch(Enumerable.Range(1, 1000).Select(i => ($"doc-{i}", $"0x{i:x64}")).ToArray());
 
         var (status, body) = await PostAsync(_function.RunBatchAsync, payload);
 
         Assert.Equal(StatusCodes.Status200OK, status);
-        Assert.Equal("success", body.GetProperty("status").GetString());
         Assert.Equal(1, _relayer.TransactionCount);
-        var items = body.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(["a.pdf", "b.pdf", "a-copia.pdf"], items.Select(item => item.GetProperty("document_id").GetString()));
-        Assert.All(items, item =>
+        Assert.Single(Assert.Single(_relayer.Calls));
+        Assert.Equal(1000, body.GetProperty("tree_size").GetInt32());
+        var receipts = body.GetProperty("receipts").EnumerateArray().ToList();
+        Assert.Equal(1000, receipts.Count);
+        Assert.All(receipts, receipt =>
         {
-            Assert.Equal("success", item.GetProperty("status").GetString());
-            Assert.Equal(ChainId, item.GetProperty("chain_id").GetInt32());
-            Assert.Equal(FakeRegistryRelayer.Registry, item.GetProperty("registry").GetString());
-            Assert.Equal(FakeRegistryRelayer.Anchorer, item.GetProperty("anchorer").GetString());
-            Assert.Equal("2026-11-22T10:15:30Z", item.GetProperty("anchored_at").GetString());
+            Assert.Equal(body.GetProperty("root").GetString(), receipt.GetProperty("root").GetString());
+            Assert.InRange(receipt.GetProperty("proof").GetProperty("audit_path").GetArrayLength(), 1, 10);
         });
-        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), items[0].GetProperty("tx_hash").GetString());
-        Assert.Equal(FakeRegistryRelayer.TransactionHash(1), items[1].GetProperty("tx_hash").GetString());
-        Assert.True(items[2].GetProperty("already_anchored").GetBoolean());
-        Assert.Equal(JsonValueKind.Null, items[2].GetProperty("tx_hash").ValueKind);
-    }
-
-    [Fact]
-    public async Task NotarizeBatch_WithAPendingTransaction_Returns202_AndKeepsTheKnownTimes()
-    {
-        await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
-        _relayer.LeaveTransactionsPending = true;
-
-        var (status, body) = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex), ("b.pdf", OtherHex)));
-
-        Assert.Equal(StatusCodes.Status202Accepted, status);
-        Assert.Equal("pending", body.GetProperty("status").GetString());
-        var items = body.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal("success", items[0].GetProperty("status").GetString());
-        Assert.True(items[0].GetProperty("already_anchored").GetBoolean());
-        Assert.Equal("2026-11-22T10:15:30Z", items[0].GetProperty("anchored_at").GetString());
-        Assert.Equal("pending", items[1].GetProperty("status").GetString());
-        Assert.Equal(FakeRegistryRelayer.TransactionHash(2), items[1].GetProperty("tx_hash").GetString());
     }
 
     [Theory]
     [InlineData(0)]
-    [InlineData(101)]
-    public async Task NotarizeBatch_OutsideOneToOneHundredItems_Returns400(int count)
+    [InlineData(1001)]
+    public async Task NotarizeBatch_OutsideOneToOneThousandItems_Returns400(int count)
     {
         var payload = Batch(Enumerable.Range(1, count).Select(i => ($"doc-{i}", $"0x{i:x64}")).ToArray());
 
         var (status, body) = await PostAsync(_function.RunBatchAsync, payload);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Equal("items deve contenere da 1 a 100 documenti.", body.GetProperty("detail").GetString());
+        Assert.Equal("items deve contenere da 1 a 1000 documenti.", body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -343,4 +488,23 @@ public sealed class NotarizeFunctionTests
         items = items.Select(item => new { document_id = item.DocumentId, document_hash = item.DocumentHash }),
         chain_id = ChainId,
     };
+
+    private static object Batch(IEnumerable<RunOutput> outputs) =>
+        Batch(outputs.Select(output => (output.DocumentId, output.Digest)).ToArray());
+
+    /// <summary>La prova di un output dell'appendice B, campo per campo.</summary>
+    private static void AssertProof(RunOutput output, JsonElement proof)
+    {
+        Assert.Equal(["algorithm", "leaf_index", "tree_size", "audit_path"], Names(proof));
+        Assert.Equal("rfc9162-sha256", proof.GetProperty("algorithm").GetString());
+        Assert.Equal(output.LeafIndex, proof.GetProperty("leaf_index").GetInt32());
+        Assert.Equal(RunOfThreeOutputs.TreeSize, proof.GetProperty("tree_size").GetInt32());
+        Assert.Equal(
+            output.AuditPath,
+            proof.GetProperty("audit_path").EnumerateArray().Select(element => element.GetString()));
+    }
+
+    /// <summary>I nomi dei campi di un oggetto JSON, nell'ordine in cui sono scritti.</summary>
+    private static string[] Names(JsonElement json) =>
+        json.EnumerateObject().Select(property => property.Name).ToArray();
 }

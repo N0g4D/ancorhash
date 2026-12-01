@@ -56,6 +56,8 @@ public sealed class DemoNotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status200OK, status);
         Assert.Equal("success", body.GetProperty("status").GetString());
+        Assert.Equal(1, body.GetProperty("version").GetInt32());
+        Assert.False(body.TryGetProperty("proof", out _));
         Assert.Equal("report.pdf", body.GetProperty("document_id").GetString());
         Assert.Equal(AncorhashHex, body.GetProperty("digest").GetString());
         Assert.Equal(FakeRegistryRelayer.Anchorer, body.GetProperty("anchorer").GetString());

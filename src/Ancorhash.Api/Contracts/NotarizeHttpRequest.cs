@@ -47,8 +47,9 @@ public sealed record DemoNotarizeHttpRequest
 }
 
 /// <summary>
-/// Payload di POST /api/v1/notarize/batch: da 1 a 100 documenti, ancorati con
-/// una sola transazione.
+/// Payload di POST /api/v1/notarize/batch: un run da 1 a 1.000 documenti, ancorato
+/// con un solo record, la radice dell'albero di Merkle dei loro digest. L'ordine
+/// degli elementi e i duplicati non cambiano la radice.
 /// </summary>
 public sealed record NotarizeBatchHttpRequest
 {

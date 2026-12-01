@@ -17,12 +17,19 @@ public interface INotarizationService
         NotarizationCommand command,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Notarizza più documenti con una sola transazione.</summary>
+    /// <summary>
+    /// Notarizza un run di documenti con un solo record: la radice dell'albero di
+    /// Merkle dei loro digest (RFC 9162, SHA-256). Le foglie sono i digest distinti
+    /// in ordine crescente di byte, quindi la radice dipende solo dall'insieme dei
+    /// documenti: lo stesso run in un altro ordine, o con dei duplicati, dà la stessa
+    /// radice e le stesse prove, e non genera un'altra transazione. I singoli digest
+    /// non vengono ancorati.
+    /// </summary>
     /// <exception cref="Exceptions.NotarizationValidationException">Comando non valido.</exception>
     /// <exception cref="Exceptions.UnsupportedChainException">Chain id non configurato.</exception>
     /// <exception cref="Exceptions.BlockchainUnavailableException">Nodo RPC non raggiungibile.</exception>
     /// <exception cref="Exceptions.BlockchainTransactionException">Transazione rifiutata dopo i retry, o revertita.</exception>
-    Task<NotarizationResult> NotarizeBatchAsync(
+    Task<BatchNotarizationResult> NotarizeBatchAsync(
         BatchNotarizationCommand command,
         CancellationToken cancellationToken = default);
 }

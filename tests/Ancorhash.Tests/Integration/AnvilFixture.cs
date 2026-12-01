@@ -78,7 +78,7 @@ public sealed partial class AnvilFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        var missing = new[] { "anvil", "forge" }.Where(tool => !IsOnPath(tool)).ToList();
+        var missing = new[] { "anvil", "forge" }.Where(tool => !ExternalTools.IsOnPath(tool)).ToList();
         if (missing.Count > 0)
         {
             SkipReason = missing.Count == 1
@@ -292,7 +292,7 @@ public sealed partial class AnvilFixture : IAsyncLifetime
         var output = await RunAsync(
             "forge",
             ["script", "script/DeployRegistry.s.sol", "--rpc-url", RpcUrl, "--broadcast", "--private-key", DeployerPrivateKey],
-            FindContractsDirectory());
+            Path.Combine(ExternalTools.RepositoryRoot, "src", "Ancorhash.Contracts"));
 
         var match = DeployedAtRegex().Match(output);
         return match.Success
@@ -332,27 +332,6 @@ public sealed partial class AnvilFixture : IAsyncLifetime
         return process.ExitCode == 0
             ? output
             : throw new InvalidOperationException($"{fileName} è uscito con codice {process.ExitCode}:\n{output}");
-    }
-
-    private static string FindContractsDirectory()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "Ancorhash.slnx")))
-            {
-                return Path.Combine(directory.FullName, "src", "Ancorhash.Contracts");
-            }
-        }
-
-        throw new DirectoryNotFoundException("Radice del repository (Ancorhash.slnx) non trovata.");
-    }
-
-    private static bool IsOnPath(string tool)
-    {
-        var names = OperatingSystem.IsWindows() ? [tool + ".exe", tool] : new[] { tool };
-        return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Any(directory => names.Any(name => File.Exists(Path.Combine(directory, name))));
     }
 
     private static int GetFreePort()

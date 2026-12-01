@@ -8,8 +8,9 @@ using Microsoft.AspNetCore.Http;
 namespace Ancorhash.Tests.Integration;
 
 /// <summary>
-/// La demo e gli endpoint delle integrazioni sopra il relayer reale e il registry su
-/// anvil. I test che si aspettano una receipt usano il timeout predefinito di
+/// La demo e /notarize, l'endpoint delle integrazioni per un digest, sopra il relayer
+/// reale e il registry su anvil; i run di /notarize/batch sono in RunAnchoringTests.
+/// I test che si aspettano una receipt usano il timeout predefinito di
 /// <see cref="AnvilFixture.CreateRelayer"/>: anvil mina in modo asincrono, e con un
 /// timeout di un secondo la receipt potrebbe non arrivare in tempo (vedi
 /// PendingAnchoringTests).
@@ -39,44 +40,37 @@ public sealed class NotarizeEndpointsTests(AnvilFixture anvil)
     }
 
     [Fact]
-    public async Task ApiKeyBatch_AnchorsInOneTransaction_AndTheDemoThenFindsTheSameRecord()
+    public async Task ApiKeyNotarize_AnchorsTheDigest_AndTheDemoThenFindsTheSameRecord()
     {
         SkipWithoutAnvil();
         var relayer = anvil.CreateRelayer();
         var api = anvil.CreateNotarizeFunction(relayer);
         var demo = anvil.CreateDemoNotarizeFunction(relayer);
-        var (a, b) = (RandomDigest(), RandomDigest());
-        var batch = new
+        var digest = RandomDigest();
+        var payload = new
         {
-            items = new[]
-            {
-                new { document_id = "a.csv", document_hash = a.ToString() },
-                new { document_id = "b.csv", document_hash = Convert.ToBase64String(b.ToArray()) },
-            },
+            document_id = "a.csv",
+            document_hash = Convert.ToBase64String(digest.ToArray()),
             chain_id = ChainId,
         };
 
-        var (status, body) = await FunctionHttp.PostJsonAsync(api.RunBatchAsync, batch, TestApiKeys.Header);
+        var (status, body) = await FunctionHttp.PostJsonAsync(api.RunAsync, payload, TestApiKeys.Header);
 
         Assert.Equal(StatusCodes.Status200OK, status);
-        var items = body.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(items[0].GetProperty("tx_hash").GetString(), items[1].GetProperty("tx_hash").GetString());
-        foreach (var (item, digest) in items.Zip([a, b]))
-        {
-            Assert.Equal(digest.ToString(), item.GetProperty("digest").GetString());
-            Assert.Equal(
-                await anvil.GetAnchoredAtAsync(digest, anvil.RelayerAddress),
-                item.GetProperty("anchored_at_unix").GetInt64());
-        }
+        Assert.False(body.GetProperty("already_anchored").GetBoolean());
+        Assert.Equal(digest.ToString(), body.GetProperty("digest").GetString());
+        Assert.Equal(
+            await anvil.GetAnchoredAtAsync(digest, anvil.RelayerAddress),
+            body.GetProperty("anchored_at_unix").GetInt64());
 
         // Stesso relayer, stesso anchorer: la demo trova il record e non spende nulla.
         var nonceBefore = await anvil.GetNonceAsync(anvil.RelayerAddress);
-        var (demoStatus, demoBody) = await FunctionHttp.PostJsonAsync(demo.RunAsync, DemoPayload(a));
+        var (demoStatus, demoBody) = await FunctionHttp.PostJsonAsync(demo.RunAsync, DemoPayload(digest));
 
         Assert.Equal(StatusCodes.Status200OK, demoStatus);
         Assert.True(demoBody.GetProperty("already_anchored").GetBoolean());
         Assert.Equal(JsonValueKind.Null, demoBody.GetProperty("tx_hash").ValueKind);
-        Assert.Equal(items[0].GetProperty("anchored_at").GetString(), demoBody.GetProperty("anchored_at").GetString());
+        Assert.Equal(body.GetProperty("anchored_at").GetString(), demoBody.GetProperty("anchored_at").GetString());
         Assert.Equal(nonceBefore, await anvil.GetNonceAsync(anvil.RelayerAddress));
     }
 

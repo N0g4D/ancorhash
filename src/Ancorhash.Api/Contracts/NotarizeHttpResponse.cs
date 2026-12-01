@@ -1,14 +1,15 @@
-using System.Globalization;
 using System.Text.Json.Serialization;
 using Ancorhash.Core.Models;
 
 namespace Ancorhash.Api.Contracts;
 
 /// <summary>
-/// Risposta di POST /api/v1/notarize e di POST /api/v1/demo/notarize, e forma di
-/// ogni elemento della risposta batch. È una ricevuta autosufficiente: con digest,
+/// Risposta di POST /api/v1/notarize e di POST /api/v1/demo/notarize. È una
+/// ricevuta autosufficiente, versione 1 del formato (docs/receipts.md): con digest,
 /// rete, registry e anchorer chiunque può verificarla leggendo
-/// anchoredAt(digest, anchorer) sul registry, senza fidarsi di Ancorhash.
+/// anchoredAt(digest, anchorer) sul registry, senza fidarsi di Ancorhash. Non ha
+/// una prova di Merkle, perché qui è ancorato il digest stesso; le ricevute di un
+/// run sono <see cref="NotarizeBatchHttpReceipt"/>.
 /// </summary>
 public sealed record NotarizeHttpResponse
 {
@@ -21,6 +22,10 @@ public sealed record NotarizeHttpResponse
     /// </summary>
     [JsonPropertyName("status")]
     public required string Status { get; init; }
+
+    /// <summary>Versione del formato della ricevuta.</summary>
+    [JsonPropertyName("version")]
+    public required int Version { get; init; }
 
     [JsonPropertyName("document_id")]
     public required string DocumentId { get; init; }
@@ -71,44 +76,17 @@ public sealed record NotarizeHttpResponse
         return new()
         {
             Status = anchoring.IsPending ? StatusPending : StatusSuccess,
+            Version = ReceiptFormat.Version,
             DocumentId = document.DocumentId,
             Digest = anchoring.Digest.ToString(),
             ChainId = result.ChainId,
             Registry = result.RegistryAddress,
             Anchorer = result.AnchorerAddress,
-            AnchoredAt = anchoring.AnchoredAt?.UtcDateTime.ToString(
-                "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            AnchoredAt = ReceiptFormat.Timestamp(anchoring.AnchoredAt),
             AnchoredAtUnix = anchoring.AnchoredAt?.ToUnixTimeSeconds(),
             TxHash = anchoring.TransactionHash,
             AlreadyAnchored = anchoring.AlreadyAnchored,
-            ExplorerUrl = TransactionUrl(explorerBaseUrl, anchoring.TransactionHash),
+            ExplorerUrl = ReceiptFormat.TransactionUrl(explorerBaseUrl, anchoring.TransactionHash),
         };
     }
-
-    private static string? TransactionUrl(string? explorerBaseUrl, string? transactionHash) =>
-        string.IsNullOrWhiteSpace(explorerBaseUrl) || transactionHash is null
-            ? null
-            : $"{explorerBaseUrl.TrimEnd('/')}/tx/{transactionHash}";
-}
-
-/// <summary>
-/// Risposta di POST /api/v1/notarize/batch: un elemento per documento richiesto,
-/// nello stesso ordine, ciascuno con la forma di <see cref="NotarizeHttpResponse"/>.
-/// </summary>
-public sealed record NotarizeBatchHttpResponse
-{
-    /// <summary>"pending" se almeno un elemento attende la conferma, altrimenti "success".</summary>
-    [JsonPropertyName("status")]
-    public required string Status { get; init; }
-
-    [JsonPropertyName("items")]
-    public required IReadOnlyList<NotarizeHttpResponse> Items { get; init; }
-
-    public static NotarizeBatchHttpResponse From(NotarizationResult result, string? explorerBaseUrl) => new()
-    {
-        Status = result.IsPending ? NotarizeHttpResponse.StatusPending : NotarizeHttpResponse.StatusSuccess,
-        Items = result.Documents
-            .Select(document => NotarizeHttpResponse.From(result, document, explorerBaseUrl))
-            .ToList(),
-    };
 }
