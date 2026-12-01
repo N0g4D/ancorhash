@@ -29,28 +29,33 @@ digest does.
 
 ## How it works
 
-1. The bot computes the SHA-256 of an output where it runs: in a script, in
-   the browser, or in a Power Automate Desktop flow with *Hash from file*.
-2. It sends the digest, never the file, to the Ancorhash API, with its API
-   key.
-3. Ancorhash records the digest on `AncorhashRegistry`, a contract with no
-   owner and no upgrade path, and returns a receipt: the time of the record,
-   the transaction and the address it is recorded under.
-4. To verify, anyone recomputes the SHA-256 of the output and reads
-   `anchoredAt(digest, anchorer)` on the registry: in Etherscan's Read
-   Contract, or with [`tools/verify_receipt.py`](tools/verify_receipt.py),
-   which needs nothing but Python.
+1. The bot computes the SHA-256 of each output where it runs: in a script,
+   in the browser, or in a Power Automate Desktop flow with *Hash from file*.
+2. It sends the digests, never the files, to the Ancorhash API, with its API
+   key: one output, or every output of a run in one request.
+3. Ancorhash builds a Merkle tree of the digests and records its root on
+   `AncorhashRegistry`, a contract with no owner and no upgrade path. It
+   returns a receipt for each output: the proof that leads from that output's
+   digest to the root, the time of the record and the address it is recorded
+   under.
+4. To verify, anyone recomputes the SHA-256 of the output, follows the proof
+   of its receipt to the root, and reads `anchoredAt(root, anchorer)` on the
+   registry: in Etherscan's Read Contract, or with
+   [`tools/verify_receipt.py`](tools/verify_receipt.py), which needs nothing
+   but Python.
 
-A digest that is already recorded keeps its first time, so a bot can always
-retry safely.
+What goes on chain is always a root, never the digest of a file as it is. A
+single output is a run of one: a tree with one leaf.
+[Receipts](docs/receipts.md) says why, describes the format of a receipt and
+shows how to verify one by hand.
 
 A bot that produces many outputs in one run sends all their digests in one
 request. Ancorhash then makes one record for the whole run, whatever its
-size: the root of a Merkle tree of the digests. It returns a receipt for each
-output, with the proof that leads from that output's digest to the root, so
-each output is verified on its own, from its file and its receipt, and the
-run itself stays off chain. [Receipts](docs/receipts.md) describes the format
-and how to verify one.
+size, and returns a receipt for each output, so each output is verified on
+its own, from its file and its receipt, and the run itself stays off chain.
+
+A record that is already there keeps its first time, so a bot can always
+retry safely.
 
 ```mermaid
 sequenceDiagram
@@ -59,14 +64,15 @@ sequenceDiagram
     participant KV as Azure Key Vault
     participant Reg as AncorhashRegistry
     participant Ver as Anyone, later
-    Bot->>Bot: SHA-256 of the output
-    Bot->>API: the digest
-    API->>Reg: already recorded?
+    Bot->>Bot: SHA-256 of each output
+    Bot->>API: the digests
+    API->>API: Merkle tree of the digests
+    API->>Reg: root already recorded?
     API->>KV: sign the transaction
-    API->>Reg: record the digest
-    API-->>Bot: receipt: time, transaction, anchorer
-    Ver->>Ver: SHA-256 of the output
-    Ver->>Reg: anchoredAt(digest, anchorer)
+    API->>Reg: record the root
+    API-->>Bot: a receipt for each output: proof, root, time, anchorer
+    Ver->>Ver: SHA-256 of the output, then its proof up to the root
+    Ver->>Reg: anchoredAt(root, anchorer)
     Reg-->>Ver: the time of the record
 ```
 
@@ -74,9 +80,10 @@ The API pays the gas from its own relayer account, which signs with a
 secp256k1 key in Azure Key Vault that never leaves the vault. The people who
 run the bots need no wallet and no cryptocurrency.
 
-A record proves that a digest existed, in that exact form, no later than the
-time of its block, and that the address it is recorded under authorised it.
-It does not prove that the output is correct, or who is behind the address.
+A record proves that every output under its root existed, in that exact
+form, no later than the time of its block, and that the address it is
+recorded under authorised it. It does not prove that an output is correct, or
+who is behind the address.
 See [what a record proves, and what it does not](src/Ancorhash.Contracts/README.md#what-a-record-proves-and-what-it-does-not).
 
 ## Verify it yourself
@@ -245,7 +252,7 @@ On a new subscription, register the Key Vault resource provider first: `az provi
    cast to-check-sum-address "0x$(cast keccak "$PUBKEY" | cut -c 27-)"
    ~~~
 
-Do not create new versions of the key. The relayer always signs with the current version, and each version is a different key pair, so a different relayer address: receipts already issued stay verifiable under the old address, but a digest sent again would be anchored again under the new one, with a new time.
+Do not create new versions of the key. The relayer always signs with the current version, and each version is a different key pair, so a different relayer address: receipts already issued stay verifiable under the old address, but an output sent again would be recorded again under the new one, with a new time.
 
 ---
 
@@ -255,17 +262,17 @@ There are two ways in: the API for integrations, which needs an API key, and the
 
 | Endpoint | For | Authentication | Networks |
 |---|---|---|---|
-| `POST /api/v1/notarize` | Bots, RPA flows, agents | `X-Api-Key` header | Every configured network |
+| `POST /api/v1/notarize` | Bots, RPA flows, agents: one output | `X-Api-Key` header | Every configured network |
 | `POST /api/v1/notarize/batch` | The same, for a run: 1 to 1,000 outputs in one record | `X-Api-Key` header | Every configured network |
 | `GET /api/v1/chains` | The same: the networks to anchor on, with the estimated cost of a record | `X-Api-Key` header | Every configured network |
-| `POST /api/v1/demo/notarize` | The demo web app, one digest at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) |
+| `POST /api/v1/demo/notarize` | The demo web app, one output at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) |
 | `GET /api/v1/demo/chains` | The demo web app: the networks it can anchor on | None | Test networks only (`IsTestnet` true) |
 
-The `notarize` endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected.
+The `notarize` endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected. None of them records a digest as it is: every record is the root of a Merkle tree of the digests of the request ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162), section 2.1, with SHA-256), and every output gets a receipt with the proof that leads from its digest to that root.
 
-- `POST /api/v1/notarize`: `document_id`, `document_hash`, `chain_id`.
-- `POST /api/v1/notarize/batch`: `items` (1 to 1,000 of `{document_id, document_hash}`) and `chain_id`. It anchors the whole run with one record, the root of a Merkle tree of the digests, and returns one receipt per item, in the same order.
-- `POST /api/v1/demo/notarize`: `document_id`, `document_hash`, `chain_id` and `turnstile_token`.
+- `POST /api/v1/notarize`: `document_id`, `document_hash`, `chain_id`. It anchors a run of one: the root is `SHA-256(0x00 || digest)`.
+- `POST /api/v1/notarize/batch`: `items` (1 to 1,000 of `{document_id, document_hash}`) and `chain_id`. It anchors the whole run with one record, and returns one receipt per item, in the same order.
+- `POST /api/v1/demo/notarize`: `document_id`, `document_hash`, `chain_id` and `turnstile_token`. Like `/notarize`, it anchors a run of one.
 
 ~~~bash
 curl -X POST http://localhost:7071/api/v1/notarize \
@@ -274,7 +281,7 @@ curl -X POST http://localhost:7071/api/v1/notarize \
   -d '{"document_id": "invoice-42.pdf", "document_hash": "0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1", "chain_id": 11155111}'
 ~~~
 
-The response of `/notarize`, and of `/demo/notarize`, is a self-contained receipt:
+The response of `/notarize`, and of `/demo/notarize`, is the receipt of that output, with `status` and `already_anchored`:
 
 ~~~json
 {
@@ -282,18 +289,27 @@ The response of `/notarize`, and of `/demo/notarize`, is a self-contained receip
   "version": 1,
   "document_id": "invoice-42.pdf",
   "digest": "0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1",
+  "proof": {
+    "algorithm": "rfc9162-sha256",
+    "leaf_index": 0,
+    "tree_size": 1,
+    "audit_path": []
+  },
+  "root": "0x63f1b9def4bc8a8ce93aea7690061ec96ce36a7617d1634e1a3b0b57e7a0a94d",
   "chain_id": 11155111,
-  "registry": "0x…",
+  "registry": "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
   "anchorer": "0x…",
-  "anchored_at": "2026-11-22T10:15:30Z",
-  "anchored_at_unix": 1795342530,
+  "anchored_at": "2026-12-01T10:15:30Z",
+  "anchored_at_unix": 1796120130,
   "tx_hash": "0x…",
   "already_anchored": false,
   "explorer_url": "https://sepolia.etherscan.io/tx/0x…"
 }
 ~~~
 
-Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 200 with the original `anchored_at`, `tx_hash: null` and `already_anchored: true`, and costs no transaction, so retrying a request is always safe. When the transaction is sent but its receipt does not arrive within `Blockchain:ReceiptTimeoutSeconds` (90 by default), the response is HTTP 202 with `status: "pending"`, the `tx_hash` and `anchored_at: null`. Sending the same request again once that transaction is mined returns the time. A retry while it is still pending returns HTTP 202 with the same `tx_hash` and sends nothing: each instance remembers its pending transactions for 10 minutes, so a transaction dropped from the mempool does not block the digest for longer. With several instances, a retry can at worst send one more transaction, which anchors nothing new. An invalid digest is HTTP 400.
+The registry holds the `root`, and nothing for the `digest` itself. A tree of one leaf has an empty audit path, so the proof is one hash: `root` is `SHA-256(0x00 || digest)`. A single output can therefore also be checked from the file alone, without its receipt: compute `SHA-256(0x00 || SHA-256(file))` and read `anchoredAt` for it.
+
+Anchoring is idempotent. An output the relayer has already anchored returns HTTP 200 with the original `anchored_at`, `tx_hash: null` and `already_anchored: true`, and costs no transaction, so retrying a request is always safe. When the transaction is sent but its receipt does not arrive within `Blockchain:ReceiptTimeoutSeconds` (90 by default), the response is HTTP 202 with `status: "pending"`, the `tx_hash` and `anchored_at: null`. Sending the same request again once that transaction is mined returns the time. A retry while it is still pending returns HTTP 202 with the same `tx_hash` and sends nothing: each instance remembers its pending transactions for 10 minutes, so a transaction dropped from the mempool does not block the output for longer. With several instances, a retry can at worst send one more transaction, which anchors nothing new. An invalid digest is HTTP 400.
 
 `POST /api/v1/notarize/batch` anchors a run of outputs. The leaves of the tree are the distinct digests of the request in ascending byte order, so the root depends only on the set of outputs, not on their order or on duplicates. The registry gets the root and nothing for the single digests: a run costs one transaction and one storage slot, whatever its size. The response has the root, the outcome of its anchoring, and one receipt per item:
 
@@ -303,7 +319,7 @@ Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 
   "root": "0x03d7a8299a76ebf542ef82bf0dcdb249a83bca93ecd1a7ae1a0bd509dc591b8d",
   "tree_size": 3,
   "chain_id": 11155111,
-  "registry": "0x…",
+  "registry": "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
   "anchorer": "0x…",
   "anchored_at": "2026-12-01T10:15:30Z",
   "anchored_at_unix": 1796120130,
@@ -326,7 +342,7 @@ Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 
       },
       "root": "0x03d7a8299a76ebf542ef82bf0dcdb249a83bca93ecd1a7ae1a0bd509dc591b8d",
       "chain_id": 11155111,
-      "registry": "0x…",
+      "registry": "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
       "anchorer": "0x…",
       "anchored_at": "2026-12-01T10:15:30Z",
       "anchored_at_unix": 1796120130,
@@ -337,9 +353,9 @@ Anchoring is idempotent. A digest the relayer has already anchored returns HTTP 
 }
 ~~~
 
-Each receipt repeats what it needs, so that it can be saved alone next to its output: the `proof` leads from the `digest` to the `root`, with plain SHA-256, and the `root` is what the registry holds. Items with the same digest share a leaf, and each receipt keeps its own `document_id`. A request with a single digest builds a tree too: its root is not the digest. An output that must be verifiable from the file alone, without a receipt, still goes through `/notarize`. [docs/receipts.md](docs/receipts.md) has the format, a worked example, and what a receipt reveals about the other outputs of its run.
+Each receipt repeats what it needs, so that it can be saved alone next to its output: the `proof` leads from the `digest` to the `root`, with plain SHA-256, and the `root` is what the registry holds. Items with the same digest share a leaf, and each receipt keeps its own `document_id`. A digest sent to `/notarize`, to the demo, or alone to `/notarize/batch` is the same record: whichever comes second finds it already anchored. [docs/receipts.md](docs/receipts.md) has the format, why every record is a root, a worked example, and what a receipt reveals about the other outputs of its run.
 
-A run is idempotent like a digest. The same set of digests sent again, in any order, returns HTTP 200 with `already_anchored: true`, the same root and the same receipts, now with `tx_hash: null`, and sends nothing. In an HTTP 202 the proofs are already final and only `anchored_at` is missing: send the same request again later, and store the receipts of the 200 response. An invalid digest, an empty `items` or more than 1,000 items are HTTP 400.
+A run is idempotent like a single output. The same set of digests sent again, in any order, returns HTTP 200 with `already_anchored: true`, the same root and the same receipts, now with `tx_hash: null`, and sends nothing. In an HTTP 202 the proofs are already final and only `anchored_at` is missing: send the same request again later, and store the receipts of the 200 response. An invalid digest, an empty `items` or more than 1,000 items are HTTP 400.
 
 A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTTP 429 with a `Retry-After` header. On the demo, a failed Turnstile check is HTTP 403, and a network that is not a test network is HTTP 400.
 
@@ -354,7 +370,7 @@ A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTT
 }
 ~~~
 
-Anyone can verify a receipt without trusting Ancorhash: `anchoredAt(digest, anchorer)` on the registry returns `anchored_at_unix`. For a receipt of a run, the proof leads from `digest` to `root`, and `anchoredAt(root, anchorer)` returns `anchored_at_unix`. [`tools/verify_receipt.py`](tools/verify_receipt.py) checks both kinds.
+Anyone can verify a receipt without trusting Ancorhash: the proof leads from the `digest` of the output to the `root`, and `anchoredAt(root, anchorer)` on the registry returns `anchored_at_unix`. [`tools/verify_receipt.py`](tools/verify_receipt.py) checks it, and accepts only the registry it knows for the receipt's chain; with `--anchorer` it also fails unless the record is under the address you expect. [docs/receipts.md](docs/receipts.md) says what a verifier has to trust, and how to do the same by hand.
 
 ---
 
@@ -410,7 +426,7 @@ The API for integrations, `/api/v1/notarize`, `/api/v1/notarize/batch` and `/api
 The public demo has no API key, because a key in the web app's bundle would be public. Anchoring through it, `/api/v1/demo/notarize`, is protected by:
 1. **IP Rate Limiting:** 5 requests per minute per IP, enforced in a middleware before the function runs (HTTP 429 with `Retry-After`), so before any call to Cloudflare or to a node. An IPv6 address counts as its /64 prefix, which is what a single connection is usually assigned.
 2. **Cloudflare Turnstile:** Blocks headless browsers and automated scripts via cryptographic challenges (HTTP 403). The token is verified before the digest and the network are, and before any call to a node.
-3. **Test networks only:** One digest per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
+3. **Test networks only:** One output per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
 
 The IP address of the client comes from the `X-Forwarded-For` header, read from the right. Each proxy in front of the app appends the address of whoever connected to it, so only the last values can be trusted: the start of the header is whatever the caller sent. `Demo__TrustedProxyCount` is the number of those proxies: 1 by default, from 0 to 5, and the API refuses to start with anything else. The client's address is the value in that position counting from the right: the last one with one proxy, the one before it with two. When the header has fewer values, it is the first of them. When the header is missing, when that value is not an address, or when `Demo__TrustedProxyCount` is 0, it is the address of the connection. The header can be missing because the Functions runtime may consume it before the app sees it, and give the app the caller's address as the address of the connection: Azure Functions Core Tools does so locally, where a made-up `X-Forwarded-For` never reaches the API. The rate limit counts on this address, and Turnstile and the logs get it in full. After deploying, check it: the address in the log line of a 429 must be your own public address, even when the request carries a made-up X-Forwarded-For.
 

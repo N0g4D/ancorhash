@@ -18,6 +18,8 @@ holds the output can check it later without trusting Ancorhash.
 - `src/Ancorhash.Web/`: React, TypeScript, Vite front end.
 - `docs/tasks/`: planned work, one file per task. Implement a task only when
   asked to.
+- `docs/receipts.md`: the format of a receipt, why every record is a root, and
+  how to verify one by hand or with the script.
 - `docs/examples/`: a sample output and the receipt of its digest on Sepolia,
   used by "Verify it yourself" in the README. Do not change them: one changed
   byte breaks the check.
@@ -53,6 +55,9 @@ holds the output can check it later without trusting Ancorhash.
 7. Secrets never reach the logs, not even in part: API keys, tokens, private
    keys, connection strings. To tell API keys apart, log the identifier taken
    from their hash.
+8. Every record the API makes is the root of an RFC 9162 tree, single outputs
+   included. Never anchor a client's digest as it is: see decision 4 of
+   `docs/tasks/02-merkle-roots.md`.
 
 ## Conventions
 
