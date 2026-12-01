@@ -16,8 +16,10 @@ namespace Ancorhash.Core.Models;
 /// Il digest zero non è mai un hash reale e il contratto lo rifiuterebbe:
 /// <see cref="TryParse"/> e <see cref="FromBytes"/> non lo producono mai.
 /// <c>default(Digest)</c> è il digest zero e non va usato.
+/// L'ordine dei digest è quello dei loro byte, dal primo, come numeri senza segno:
+/// lo stesso delle loro forme esadecimali canoniche.
 /// </remarks>
-public readonly struct Digest : IEquatable<Digest>
+public readonly struct Digest : IEquatable<Digest>, IComparable<Digest>
 {
     /// <summary>Lunghezza del digest in byte.</summary>
     public const int Length = 32;
@@ -88,6 +90,12 @@ public readonly struct Digest : IEquatable<Digest>
     public override string ToString() => "0x" + Convert.ToHexStringLower((ReadOnlySpan<byte>)_bytes);
 
     public bool Equals(Digest other) => ((ReadOnlySpan<byte>)_bytes).SequenceEqual(other._bytes);
+
+    /// <summary>
+    /// Ordine crescente dei byte: decide il primo byte diverso, confrontato senza
+    /// segno. È l'ordine delle foglie nell'albero di Merkle di un run.
+    /// </summary>
+    public int CompareTo(Digest other) => ((ReadOnlySpan<byte>)_bytes).SequenceCompareTo(other._bytes);
 
     public override bool Equals(object? obj) => obj is Digest other && Equals(other);
 

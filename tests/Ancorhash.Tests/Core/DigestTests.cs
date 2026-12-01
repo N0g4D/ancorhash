@@ -119,6 +119,41 @@ public sealed class DigestTests
     }
 
     [Fact]
+    public void Order_IsAscendingByteOrder_WithUnsignedBytes_AndTheFirstDifferenceDecides()
+    {
+        // Dal più piccolo al più grande: decide il primo byte diverso, e 0x80 viene
+        // dopo 0x7f, come non farebbe un confronto tra byte con il segno.
+        string[] ascending =
+        [
+            "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000100",
+            "0x00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "0x0100000000000000000000000000000000000000000000000000000000000000",
+            "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "0x8000000000000000000000000000000000000000000000000000000000000000",
+            "0xff00000000000000000000000000000000000000000000000000000000000000",
+            "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        ];
+        var digests = ascending.Select(Parse).ToArray();
+
+        Assert.Equal(ascending, digests.Reverse().Order().Select(digest => digest.ToString()));
+        Assert.Equal(ascending, new[] { 3, 7, 0, 5, 1, 6, 2, 4 }.Select(i => digests[i]).Order().Select(digest => digest.ToString()));
+        for (var i = 0; i < digests.Length; i++)
+        {
+            Assert.Equal(0, digests[i].CompareTo(Parse(ascending[i])));
+            for (var j = i + 1; j < digests.Length; j++)
+            {
+                Assert.True(digests[i].CompareTo(digests[j]) < 0, $"{ascending[i]} prima di {ascending[j]}");
+                Assert.True(digests[j].CompareTo(digests[i]) > 0, $"{ascending[j]} dopo {ascending[i]}");
+            }
+        }
+
+        static Digest Parse(string hex) => Digest.TryParse(hex, out var digest)
+            ? digest
+            : throw new ArgumentException($"{hex} non è un digest.", nameof(hex));
+    }
+
+    [Fact]
     public void Equality_DependsOnTheBytesOnly()
     {
         Digest.TryParse(AncorhashHex, out var a);
