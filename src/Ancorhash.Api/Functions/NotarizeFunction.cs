@@ -37,10 +37,20 @@ public sealed class NotarizeFunction(
     ILogger<NotarizeFunction> logger)
 {
     [Function("Notarize")]
-    public async Task<IActionResult> RunAsync(
+    public Task<IActionResult> RunAsync(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/notarize")]
         HttpRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        GuardAsync("Notarize", logger, cancellationToken, () => NotarizeAsync(request, cancellationToken));
+
+    [Function("NotarizeBatch")]
+    public Task<IActionResult> RunBatchAsync(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/notarize/batch")]
+        HttpRequest request,
+        CancellationToken cancellationToken) =>
+        GuardAsync("NotarizeBatch", logger, cancellationToken, () => NotarizeBatchAsync(request, cancellationToken));
+
+    private async Task<IActionResult> NotarizeAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var rejected = apiKeyGate.Reject(request, "Notarize");
         if (rejected is not null)
@@ -59,19 +69,11 @@ public sealed class NotarizeFunction(
             DocumentHash: payload.DocumentHash ?? string.Empty,
             ChainId: payload.ChainId ?? 0);
 
-        return await RespondAsync(
-            "Notarize",
-            () => notarizationService.NotarizeAsync(command, cancellationToken),
-            NotarizeHttpResponse.From,
-            blockchainOptions.Value,
-            logger);
+        var result = await notarizationService.NotarizeAsync(command, cancellationToken);
+        return Respond(result, NotarizeHttpResponse.From, blockchainOptions.Value);
     }
 
-    [Function("NotarizeBatch")]
-    public async Task<IActionResult> RunBatchAsync(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/notarize/batch")]
-        HttpRequest request,
-        CancellationToken cancellationToken)
+    private async Task<IActionResult> NotarizeBatchAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var rejected = apiKeyGate.Reject(request, "NotarizeBatch");
         if (rejected is not null)
@@ -93,11 +95,7 @@ public sealed class NotarizeFunction(
                 .ToList() ?? [],
             ChainId: payload.ChainId ?? 0);
 
-        return await RespondAsync(
-            "NotarizeBatch",
-            () => notarizationService.NotarizeBatchAsync(command, cancellationToken),
-            NotarizeBatchHttpResponse.From,
-            blockchainOptions.Value,
-            logger);
+        var result = await notarizationService.NotarizeBatchAsync(command, cancellationToken);
+        return Respond(result, NotarizeBatchHttpResponse.From, blockchainOptions.Value);
     }
 }

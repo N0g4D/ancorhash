@@ -10,10 +10,13 @@ internal sealed class FakeTurnstileValidator : ITurnstileValidator
     /// <summary>L'indirizzo del client ricevuto a ogni verifica (null se non era noto).</summary>
     public List<string?> RemoteIps { get; } = [];
 
+    /// <summary>Se valorizzata, ogni verifica la lancia: un errore che il validatore vero non prevede.</summary>
+    public Exception? Failure { get; set; }
+
     public Task<bool> ValidateAsync(string token, string? remoteIp, CancellationToken cancellationToken = default)
     {
         RemoteIps.Add(remoteIp);
-        return Task.FromResult(token == ValidToken);
+        return Failure is null ? Task.FromResult(token == ValidToken) : Task.FromException<bool>(Failure);
     }
 }
 

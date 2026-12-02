@@ -8,6 +8,7 @@ using Ancorhash.Core.Merkle;
 using Ancorhash.Core.Services;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
+using Azure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -211,14 +212,112 @@ public sealed class NotarizeFunctionTests
     }
 
     [Fact]
-    public async Task Notarize_TransactionRejected_Returns500()
+    public async Task AFailedTransaction_Returns500WithAFixedMessage_AndTheExceptionGoesOnlyToTheLog()
     {
-        _relayer.Failure = new BlockchainTransactionException("insufficient funds for gas");
+        _relayer.Failure = new BlockchainTransactionException(
+            "Broadcast rifiutato dal nodo RPC (chain 11155111) dopo 3 tentativi: insufficient funds for gas * price + value",
+            new InvalidOperationException("balance 0, tx cost 2500000000000000"));
+
+        var single = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var batch = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex)));
+
+        foreach (var (status, body) in new[] { single, batch })
+        {
+            Assert.Equal(StatusCodes.Status500InternalServerError, status);
+            Assert.Equal(["status", "detail"], Names(body));
+            Assert.Equal("error", body.GetProperty("status").GetString());
+            Assert.Equal(
+                "The transaction failed. Sending the same request again is safe.",
+                body.GetProperty("detail").GetString());
+            // Né il messaggio dell'eccezione né quello della sua causa.
+            Assert.DoesNotContain("insufficient funds", body.GetRawText());
+            Assert.DoesNotContain("balance", body.GetRawText());
+        }
+
+        Assert.Contains("insufficient funds for gas", _logs.Text);
+        Assert.Contains("balance 0, tx cost 2500000000000000", _logs.Text);
+    }
+
+    [Fact]
+    public async Task AnUnexpectedException_Returns500WithAFixedMessage_AndIsLoggedWithTheException()
+    {
+        // Un Key Vault che rifiuta la firma: un'eccezione che il relayer non traduce.
+        _relayer.Failure = new RequestFailedException(
+            403, "Caller is not authorized to perform action on resource. Vault: ancorhash-kv;location=northeurope");
+
+        var single = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var batch = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex)));
+
+        foreach (var (status, body) in new[] { single, batch })
+        {
+            Assert.Equal(StatusCodes.Status500InternalServerError, status);
+            Assert.Equal(["status", "detail"], Names(body));
+            Assert.Equal("error", body.GetProperty("status").GetString());
+            Assert.Equal(
+                "Internal error. Sending the same request again is safe.",
+                body.GetProperty("detail").GetString());
+            Assert.DoesNotContain("authorized", body.GetRawText());
+            Assert.DoesNotContain("ancorhash-kv", body.GetRawText());
+        }
+
+        Assert.Contains("Error: Notarize: errore inatteso", _logs.Text);
+        Assert.Contains("Error: NotarizeBatch: errore inatteso", _logs.Text);
+        Assert.Contains("Azure.RequestFailedException", _logs.Text);
+        Assert.Contains("Vault: ancorhash-kv", _logs.Text);
+    }
+
+    [Fact]
+    public async Task ATimeoutInsideTheApi_IsAnUnexpectedException_NotACancellation()
+    {
+        // La richiesta è ancora viva: a scadere è stata un'attesa interna.
+        _relayer.Failure = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout");
 
         var (status, body) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
 
         Assert.Equal(StatusCodes.Status500InternalServerError, status);
-        Assert.Equal("insufficient funds for gas", body.GetProperty("detail").GetString());
+        Assert.Equal(
+            "Internal error. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.Contains("HttpClient.Timeout", _logs.Text);
+    }
+
+    [Fact]
+    public async Task WhenTheBodyCannotBeRead_Returns500WithTheFixedMessage_AndTheExceptionGoesOnlyToTheLog()
+    {
+        // Non solo l'ancoraggio: ogni eccezione dell'endpoint finisce nello stesso 500.
+        var (status, body) = await FunctionHttp.PostStreamAsync(
+            _function.RunAsync,
+            new BrokenBody(),
+            contentLength: null,
+            TestContext.Current.CancellationToken,
+            "application/json",
+            TestApiKeys.Header);
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, status);
+        Assert.Equal(
+            "Internal error. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("10.0.0.5", body.GetRawText());
+        Assert.Contains("Connection reset by peer 10.0.0.5:44321", _logs.Text);
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task WhenTheClientGoesAway_TheCancellationIsNotTurnedIntoAnError()
+    {
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+        _relayer.Failure = new OperationCanceledException(gone.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => FunctionHttp.PostStreamAsync(
+            _function.RunAsync,
+            new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Single("a.pdf", AncorhashHex))),
+            contentLength: null,
+            gone.Token,
+            "application/json",
+            TestApiKeys.Header));
+
+        Assert.DoesNotContain("Error:", _logs.Text);
     }
 
     [Theory]
@@ -587,4 +686,18 @@ public sealed class NotarizeFunctionTests
 
     /// <summary>Un hash nella forma canonica dei digest.</summary>
     private static string Hex(byte[] hash) => "0x" + Convert.ToHexStringLower(hash);
+
+    /// <summary>Un body la cui lettura fallisce, come su una connessione caduta a metà richiesta.</summary>
+    private sealed class BrokenBody : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw Failure();
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            throw Failure();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw Failure();
+
+        private static IOException Failure() => new("Connection reset by peer 10.0.0.5:44321");
+    }
 }

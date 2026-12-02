@@ -1,8 +1,11 @@
+using System.Text.Json;
 using Ancorhash.Api.Functions;
 using Ancorhash.Api.Middleware;
+using Ancorhash.Core.Exceptions;
 using Ancorhash.Core.Services;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
+using Azure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -164,6 +167,64 @@ public sealed class DemoNotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
         Assert.StartsWith("document_hash", body.GetProperty("detail").GetString());
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task AFailedTransaction_Returns500WithAFixedMessage_AndTheExceptionGoesOnlyToTheLog()
+    {
+        _relayer.Failure = new BlockchainTransactionException(
+            "La transazione 0xabc è stata revertita (chain 11155111).",
+            new InvalidOperationException("execution reverted: ZeroDigest()"));
+
+        var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, Sepolia));
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, status);
+        Assert.Equal(["status", "detail"], body.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(
+            "The transaction failed. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("revertita", body.GetRawText());
+        Assert.DoesNotContain("ZeroDigest", body.GetRawText());
+        Assert.Contains("è stata revertita", _logs.Text);
+        Assert.Contains("execution reverted: ZeroDigest()", _logs.Text);
+    }
+
+    [Fact]
+    public async Task AnUnexpectedException_Returns500WithAFixedMessage_AndIsLoggedWithTheException()
+    {
+        // Un Key Vault che rifiuta la firma: un'eccezione che il relayer non traduce.
+        _relayer.Failure = new RequestFailedException(
+            403, "Caller is not authorized to perform action on resource. Vault: ancorhash-kv;location=northeurope");
+
+        var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, Sepolia));
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, status);
+        Assert.Equal(["status", "detail"], body.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(
+            "Internal error. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("authorized", body.GetRawText());
+        Assert.DoesNotContain("ancorhash-kv", body.GetRawText());
+        Assert.Contains("Error: DemoNotarize: errore inatteso", _logs.Text);
+        Assert.Contains("Azure.RequestFailedException", _logs.Text);
+        Assert.Contains("Vault: ancorhash-kv", _logs.Text);
+    }
+
+    [Fact]
+    public async Task WhenTheTurnstileCheckItselfBreaks_Returns500WithTheFixedMessage_AndNothingIsAnchored()
+    {
+        // Non solo l'ancoraggio: ogni eccezione dell'endpoint finisce nello stesso 500.
+        _turnstile.Failure = new JsonException("'<' is an invalid start of a value. Path: $ | LineNumber: 0");
+
+        var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, Sepolia));
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, status);
+        Assert.Equal(
+            "Internal error. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("invalid start", body.GetRawText());
+        Assert.Contains("'<' is an invalid start of a value", _logs.Text);
         Assert.Empty(_relayer.Calls);
     }
 

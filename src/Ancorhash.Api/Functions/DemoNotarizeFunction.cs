@@ -38,10 +38,13 @@ public sealed class DemoNotarizeFunction(
     public const string EndpointPath = "/api/v1/demo/notarize";
 
     [Function("DemoNotarize")]
-    public async Task<IActionResult> RunAsync(
+    public Task<IActionResult> RunAsync(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/demo/notarize")]
         HttpRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        GuardAsync("DemoNotarize", logger, cancellationToken, () => NotarizeAsync(request, cancellationToken));
+
+    private async Task<IActionResult> NotarizeAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var (payload, invalidBody) = await ReadJsonAsync<DemoNotarizeHttpRequest>(request, cancellationToken);
         if (payload is null)
@@ -69,12 +72,8 @@ public sealed class DemoNotarizeFunction(
             DocumentHash: payload.DocumentHash ?? string.Empty,
             ChainId: chainId);
 
-        return await RespondAsync(
-            "DemoNotarize",
-            () => notarizationService.NotarizeAsync(command, cancellationToken),
-            NotarizeHttpResponse.From,
-            blockchainOptions.Value,
-            logger);
+        var result = await notarizationService.NotarizeAsync(command, cancellationToken);
+        return Respond(result, NotarizeHttpResponse.From, blockchainOptions.Value);
     }
 
     /// <summary>
