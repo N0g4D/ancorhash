@@ -32,8 +32,10 @@ public sealed class NotarizationService(
     /// </summary>
     public const int MaxBatchSize = 1000;
 
+    // I messaggi di validazione sono in inglese: arrivano al client così come sono,
+    // nel detail di un 400.
     private const string DigestFormat =
-        "deve essere un digest di 32 byte: 64 caratteri esadecimali (con o senza prefisso 0x) oppure Base64. Il digest zero non è ammesso.";
+        "must be a 32-byte digest: 64 hex characters (with or without the 0x prefix) or Base64. The zero digest is not allowed.";
 
     public Task<NotarizationResult> NotarizeAsync(
         NotarizationCommand command,
@@ -57,7 +59,7 @@ public sealed class NotarizationService(
         if (command.Items is not { Count: > 0 and <= MaxBatchSize })
         {
             throw new NotarizationValidationException(
-                $"items deve contenere da 1 a {MaxBatchSize} documenti.");
+                $"items must contain from 1 to {MaxBatchSize} documents.");
         }
 
         var documents = command.Items
@@ -135,7 +137,7 @@ public sealed class NotarizationService(
     {
         if (string.IsNullOrWhiteSpace(documentId))
         {
-            throw new NotarizationValidationException($"{fieldPrefix}document_id è obbligatorio.");
+            throw new NotarizationValidationException($"{fieldPrefix}document_id is required.");
         }
 
         if (!Digest.TryParse(documentHash, out var digest))
@@ -151,7 +153,7 @@ public sealed class NotarizationService(
         if (chainId <= 0)
         {
             throw new NotarizationValidationException(
-                "chain_id è obbligatorio e deve essere un intero positivo (EIP-155).");
+                "chain_id is required and must be a positive integer (EIP-155).");
         }
     }
 }

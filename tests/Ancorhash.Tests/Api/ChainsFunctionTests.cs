@@ -103,7 +103,9 @@ public sealed class ChainsFunctionTests
         var (status, body) = await FunctionHttp.GetAsync(function.Run, headers);
 
         Assert.Equal(StatusCodes.Status401Unauthorized, status);
-        Assert.Contains("X-Api-Key", body.GetProperty("detail").GetString());
+        Assert.Equal(
+            "Missing or invalid API key: send it in the X-Api-Key header.",
+            body.GetProperty("detail").GetString());
         Assert.False(body.TryGetProperty("chains", out _));
         Assert.Empty(_relayer.EstimatedChains);
     }

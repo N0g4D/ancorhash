@@ -51,7 +51,7 @@ public sealed class ApiKeyGate(
                 presented.Count == 0 ? "mancante" : "non valida",
                 clientIpResolver.Resolve(request.HttpContext).ToString());
             return Error(StatusCodes.Status401Unauthorized,
-                $"Chiave API mancante o non valida: inviarla nell'header {HeaderName}.");
+                $"Missing or invalid API key: send it in the {HeaderName} header.");
         }
 
         var limit = apiKeyOptions.Value.RequestsPerMinutePerKey;
@@ -62,7 +62,7 @@ public sealed class ApiKeyGate(
                 operation, keyId, limit, RateLimitWindow.TotalSeconds);
             request.HttpContext.Response.Headers.RetryAfter = FixedWindowRateLimiter.ToRetryAfterHeader(retryAfter);
             return Error(StatusCodes.Status429TooManyRequests,
-                "Troppe richieste con questa chiave API. Riprovare dopo i secondi indicati da Retry-After.");
+                "Too many requests with this API key. Try again after the number of seconds in Retry-After.");
         }
 
         logger.LogInformation("{Operation}: richiesta con la chiave API {ApiKeyId}", operation, keyId);

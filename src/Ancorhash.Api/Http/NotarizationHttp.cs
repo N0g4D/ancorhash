@@ -58,7 +58,7 @@ internal static class NotarizationHttp
         {
             logger.LogError(ex, "{Operation}: nodo RPC non raggiungibile", operation);
             return Error(StatusCodes.Status502BadGateway,
-                "Nodo blockchain non raggiungibile. Riprovare più tardi.");
+                "The blockchain node could not be reached. Try again later.");
         }
         catch (BlockchainTransactionException ex)
         {
@@ -84,19 +84,19 @@ internal static class NotarizationHttp
         if (!request.HasJsonContentType())
         {
             return (null, Error(StatusCodes.Status400BadRequest,
-                "Il body deve essere JSON (Content-Type: application/json)."));
+                "The body must be JSON (Content-Type: application/json)."));
         }
 
         try
         {
             var payload = await request.ReadFromJsonAsync<T>(cancellationToken);
             return payload is null
-                ? (null, Error(StatusCodes.Status400BadRequest, "Body della richiesta mancante."))
+                ? (null, Error(StatusCodes.Status400BadRequest, "The request body is missing."))
                 : (payload, null);
         }
         catch (JsonException)
         {
-            return (null, Error(StatusCodes.Status400BadRequest, "Body JSON non valido."));
+            return (null, Error(StatusCodes.Status400BadRequest, "Invalid JSON body."));
         }
     }
 

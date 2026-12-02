@@ -186,7 +186,9 @@ public sealed class NotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
         Assert.Equal("error", body.GetProperty("status").GetString());
-        Assert.StartsWith("document_hash", body.GetProperty("detail").GetString());
+        Assert.Equal(
+            "document_hash must be a 32-byte digest: 64 hex characters (with or without the 0x prefix) or Base64. The zero digest is not allowed.",
+            body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -198,7 +200,7 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunAsync, payload);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Contains("chain_id 1", body.GetProperty("detail").GetString());
+        Assert.Equal("The EVM network with chain_id 1 is not supported.", body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -206,9 +208,13 @@ public sealed class NotarizeFunctionTests
     {
         _relayer.Failure = new BlockchainUnavailableException("RPC giù");
 
-        var (status, _) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var (status, body) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
 
         Assert.Equal(StatusCodes.Status502BadGateway, status);
+        Assert.Equal(
+            "The blockchain node could not be reached. Try again later.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("RPC giù", body.GetRawText());
     }
 
     [Fact]
@@ -321,15 +327,17 @@ public sealed class NotarizeFunctionTests
     }
 
     [Theory]
-    [InlineData("text/plain", "{}", "Il body deve essere JSON")]
-    [InlineData("application/json", "{ not json", "Body JSON non valido.")]
-    [InlineData("application/json", "null", "Body della richiesta mancante.")]
+    [InlineData("text/plain", "{}", "The body must be JSON (Content-Type: application/json).")]
+    [InlineData("application/json", "{ not json", "Invalid JSON body.")]
+    [InlineData("application/json", "{\"chain_id\": \"Sepolia\"}", "Invalid JSON body.")]
+    [InlineData("application/json", "", "Invalid JSON body.")]
+    [InlineData("application/json", "null", "The request body is missing.")]
     public async Task Notarize_MalformedBody_Returns400(string contentType, string rawBody, string expectedDetail)
     {
         var (status, body) = await FunctionHttp.PostRawAsync(_function.RunAsync, rawBody, contentType, TestApiKeys.Header);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.StartsWith(expectedDetail, body.GetProperty("detail").GetString());
+        Assert.Equal(expectedDetail, body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -516,7 +524,7 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunBatchAsync, payload);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Equal("items deve contenere da 1 a 1000 documenti.", body.GetProperty("detail").GetString());
+        Assert.Equal("items must contain from 1 to 1000 documents.", body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -526,7 +534,7 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex), ("b.pdf", "abc")));
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.StartsWith("items[1].document_hash", body.GetProperty("detail").GetString());
+        Assert.StartsWith("items[1].document_hash must be a 32-byte digest", body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -562,7 +570,9 @@ public sealed class NotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status401Unauthorized, single);
         Assert.Equal(StatusCodes.Status401Unauthorized, batch);
-        Assert.Contains("X-Api-Key", singleBody.GetProperty("detail").GetString());
+        Assert.Equal(
+            "Missing or invalid API key: send it in the X-Api-Key header.",
+            singleBody.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -591,6 +601,9 @@ public sealed class NotarizeFunctionTests
         Assert.Equal(StatusCodes.Status200OK, second.Status);
         Assert.Equal(StatusCodes.Status429TooManyRequests, third.Status);
         Assert.InRange(int.Parse(third.Headers.RetryAfter.ToString()), 1, 60);
+        Assert.Equal(
+            "Too many requests with this API key. Try again after the number of seconds in Retry-After.",
+            third.Body.GetProperty("detail").GetString());
         Assert.Equal(StatusCodes.Status200OK, otherKey.Status);
         Assert.Equal(3, _relayer.Calls.Count);
     }

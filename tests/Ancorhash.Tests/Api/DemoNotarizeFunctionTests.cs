@@ -102,9 +102,12 @@ public sealed class DemoNotarizeFunctionTests
     {
         var payload = new { document_id = "a.pdf", document_hash = AncorhashHex, chain_id = chainId, turnstile_token = "forged" };
 
-        var (status, _) = await FunctionHttp.PostJsonAsync(_function.RunAsync, payload);
+        var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, payload);
 
         Assert.Equal(StatusCodes.Status403Forbidden, status);
+        Assert.Equal(
+            "The anti-bot check failed. Reload the page and try again.",
+            body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -146,8 +149,9 @@ public sealed class DemoNotarizeFunctionTests
         var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, Mainnet));
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Contains("reti di test", body.GetProperty("detail").GetString());
-        Assert.Contains("/api/v1/notarize", body.GetProperty("detail").GetString());
+        Assert.Equal(
+            "The demo works on test networks only, and the network with chain_id 1 is not one. For other networks use /api/v1/notarize, with an API key.",
+            body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -157,7 +161,7 @@ public sealed class DemoNotarizeFunctionTests
         var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, 5));
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Contains("chain_id 5", body.GetProperty("detail").GetString());
+        Assert.Equal("The EVM network with chain_id 5 is not supported.", body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -166,7 +170,7 @@ public sealed class DemoNotarizeFunctionTests
         var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload("abc", Sepolia));
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.StartsWith("document_hash", body.GetProperty("detail").GetString());
+        Assert.StartsWith("document_hash must be a 32-byte digest", body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 

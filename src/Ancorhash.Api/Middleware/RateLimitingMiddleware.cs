@@ -51,7 +51,7 @@ public sealed class RateLimitingMiddleware(
             await httpContext.Response.WriteAsJsonAsync(
                 new ApiErrorResponse
                 {
-                    Detail = "Troppe richieste di notarizzazione. Riprova tra un minuto.",
+                    Detail = "Too many requests from this address. Try again in a minute.",
                 },
                 context.CancellationToken);
             return;

@@ -64,7 +64,7 @@ public sealed class DemoNotarizeFunction(
             logger.LogWarning(
                 "DemoNotarize rifiutata: la chain {ChainId} non è una rete di test", chainId);
             return Error(StatusCodes.Status400BadRequest,
-                $"La demo funziona solo su reti di test, e la rete con chain_id {chainId} non lo è. Per le altre reti c'è /api/v1/notarize, con una chiave API.");
+                $"The demo works on test networks only, and the network with chain_id {chainId} is not one. For other networks use /api/v1/notarize, with an API key.");
         }
 
         var command = new NotarizationCommand(
@@ -95,6 +95,6 @@ public sealed class DemoNotarizeFunction(
         logger.LogWarning(
             "DemoNotarize bloccata: verifica Turnstile fallita per IP {ClientIp}", client.ToString());
         return Error(StatusCodes.Status403Forbidden,
-            "Verifica anti-bot fallita. Aggiorna la pagina e riprova.");
+            "The anti-bot check failed. Reload the page and try again.");
     }
 }

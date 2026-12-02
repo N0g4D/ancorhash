@@ -15,6 +15,12 @@ public sealed class NotarizationServiceTests
 {
     private const int ChainId = FakeRegistryRelayer.ChainId;
 
+    // I messaggi di validazione arrivano al client così come sono, nel 400: in inglese.
+    private const string InvalidDigest =
+        "document_hash must be a 32-byte digest: 64 hex characters (with or without the 0x prefix) or Base64. The zero digest is not allowed.";
+
+    private const string InvalidChainId = "chain_id is required and must be a positive integer (EIP-155).";
+
     private readonly FakeRegistryRelayer _relayer = new();
     private readonly NotarizationService _service;
 
@@ -96,14 +102,14 @@ public sealed class NotarizationServiceTests
     }
 
     [Theory]
-    [InlineData(null, AncorhashHex, ChainId, "document_id è obbligatorio.")]
-    [InlineData(" ", AncorhashHex, ChainId, "document_id è obbligatorio.")]
-    [InlineData("a.pdf", null, ChainId, "document_hash deve essere un digest di 32 byte")]
-    [InlineData("a.pdf", "abc", ChainId, "document_hash deve essere un digest di 32 byte")]
-    [InlineData("a.pdf", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", ChainId, "document_hash deve essere un digest di 32 byte")]
-    [InlineData("a.pdf", "0x0000000000000000000000000000000000000000000000000000000000000000", ChainId, "document_hash deve essere un digest di 32 byte")]
-    [InlineData("a.pdf", AncorhashHex, 0, "chain_id è obbligatorio")]
-    [InlineData("a.pdf", AncorhashHex, -1, "chain_id è obbligatorio")]
+    [InlineData(null, AncorhashHex, ChainId, "document_id is required.")]
+    [InlineData(" ", AncorhashHex, ChainId, "document_id is required.")]
+    [InlineData("a.pdf", null, ChainId, InvalidDigest)]
+    [InlineData("a.pdf", "abc", ChainId, InvalidDigest)]
+    [InlineData("a.pdf", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", ChainId, InvalidDigest)]
+    [InlineData("a.pdf", "0x0000000000000000000000000000000000000000000000000000000000000000", ChainId, InvalidDigest)]
+    [InlineData("a.pdf", AncorhashHex, 0, InvalidChainId)]
+    [InlineData("a.pdf", AncorhashHex, -1, InvalidChainId)]
     public async Task NotarizeAsync_RejectsInvalidCommands_BeforeReachingTheRelayer(
         string? documentId, string? documentHash, int chainId, string expectedMessage)
     {
@@ -112,7 +118,7 @@ public sealed class NotarizationServiceTests
         var ex = await Assert.ThrowsAsync<NotarizationValidationException>(
             () => _service.NotarizeAsync(command, Ct));
 
-        Assert.StartsWith(expectedMessage, ex.Message);
+        Assert.Equal(expectedMessage, ex.Message);
         Assert.Empty(_relayer.Calls);
     }
 
@@ -254,7 +260,7 @@ public sealed class NotarizationServiceTests
         var ex = await Assert.ThrowsAsync<NotarizationValidationException>(
             () => _service.NotarizeBatchAsync(new BatchNotarizationCommand(items, ChainId), Ct));
 
-        Assert.Equal("items deve contenere da 1 a 1000 documenti.", ex.Message);
+        Assert.Equal("items must contain from 1 to 1000 documents.", ex.Message);
         Assert.Empty(_relayer.Calls);
     }
 
@@ -268,7 +274,7 @@ public sealed class NotarizationServiceTests
         var ex = await Assert.ThrowsAsync<NotarizationValidationException>(
             () => _service.NotarizeBatchAsync(command, Ct));
 
-        Assert.StartsWith("chain_id è obbligatorio", ex.Message);
+        Assert.Equal(InvalidChainId, ex.Message);
         Assert.Empty(_relayer.Calls);
     }
 
@@ -282,7 +288,7 @@ public sealed class NotarizationServiceTests
         var ex = await Assert.ThrowsAsync<NotarizationValidationException>(
             () => _service.NotarizeBatchAsync(command, Ct));
 
-        Assert.StartsWith("items[1].document_hash deve essere un digest di 32 byte", ex.Message);
+        Assert.Equal("items[1]." + InvalidDigest, ex.Message);
         Assert.Empty(_relayer.Calls);
     }
 
