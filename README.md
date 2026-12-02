@@ -88,11 +88,13 @@ See [what a record proves, and what it does not](src/Ancorhash.Contracts/README.
 
 ## Verify it yourself
 
-This repository holds a sample output of a bot,
-[`docs/examples/reconciliation.csv`](docs/examples/reconciliation.csv), and
-the [receipt](docs/examples/reconciliation.receipt.json) the API returned when
-its digest was recorded on Sepolia. To check it you need Python 3.9 or later
-and nothing else:
+This repository holds sample outputs of a bot, with the receipts the API
+returned when they were recorded on Sepolia:
+[`docs/examples/reconciliation.csv`](docs/examples/reconciliation.csv),
+recorded on its own, and the three files of
+[`docs/examples/run`](docs/examples/run), recorded together as one run, with
+one transaction and one record for the three of them. To check one you need
+Python 3.9 or later and nothing else:
 
 ```bash
 python3 tools/verify_receipt.py docs/examples/reconciliation.receipt.json \
@@ -102,13 +104,37 @@ python3 tools/verify_receipt.py docs/examples/reconciliation.receipt.json \
 
 ```text
 digest: matches the receipt
-chain: recorded at 2026-11-26T22:58:00+00:00 under 0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B
+proof: leads to root 0xb68e06c05c4a93d6203eba707e3e0409694481bd3c7b8807b34fe8db81c255dc
+registry: AncorhashRegistry on chain 11155111
+chain: recorded at 2026-12-02T11:36:12+00:00 under 0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B
 OK
 ```
 
-The script computes the SHA-256 of the file and reads the record from the
-registry through the RPC endpoint you choose: it never contacts Ancorhash.
-Change one byte of the file and the check fails.
+An output of the run is checked in the same way, with its own receipt:
+
+```bash
+python3 tools/verify_receipt.py docs/examples/run/summary.receipt.json \
+  --file docs/examples/run/summary.json \
+  --rpc https://ethereum-sepolia-rpc.publicnode.com
+```
+
+```text
+digest: matches the receipt
+proof: leads to root 0x8daa911e4e145d7e020e1bdc2085c6752ca1dbb00ba4a959b920627b78445eb2
+registry: AncorhashRegistry on chain 11155111
+chain: recorded at 2026-12-02T11:36:48+00:00 under 0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B
+OK
+```
+
+The script computes the SHA-256 of the file, follows the proof in the receipt
+to the root, and reads the record of that root from the registry through the
+RPC endpoint you choose: it never contacts Ancorhash. Change one byte of the
+file and the check fails. The three receipts of the run lead to the same
+root, and the registry holds nothing for the single files. The records are
+under `0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B`, the relayer used for
+these examples: with `--anchorer` and that address, the check also fails for
+a record under any other address. [docs/receipts.md](docs/receipts.md)
+explains each line of the output.
 
 ## Built for the Microsoft stack
 
@@ -139,7 +165,7 @@ Automate as the first client.
 | `tests/Ancorhash.Tests` | Unit tests, and integration tests against anvil |
 | `tools/verify_receipt.py` | A receipt verifier that needs only Python |
 | `docs/receipts.md` | The format of a receipt, and how to verify one |
-| `docs/examples` | A sample output and its receipt, to try the verifier |
+| `docs/examples` | Sample outputs and their receipts, to try the verifier: a single output and a run of three |
 | `docs/tasks` | Planned work, one file per task |
 
 ## Author

@@ -150,12 +150,14 @@ its slot, on top of execution. Measured on Sepolia on 23 November 2026:
 |---|---|---|
 | `anchor`, a new digest ([tx](https://sepolia.etherscan.io/tx/0x76b600699b67980a1d1b26dda6ebacae8605ca0963cce7afa7ad49bbf99e4296)) | 128,238 | 128,238 |
 | `anchorBatch`, 10 new digests ([tx](https://sepolia.etherscan.io/tx/0x5a07fd5838082a0c087d9083953e32bdbc64140fcea742092a2e9cbe85414895)) | 1,146,412 | 114,641 |
+| `anchor`, the root of a run of three outputs, sent by the API ([tx](https://sepolia.etherscan.io/tx/0x0b94859334386fe424d6ecda4035b0e6ae3ae3c6270de418d3582cf15cf28d27)) | 129,058 | one record for the whole run |
 
 Under these rules a batch shares only the fixed cost of the transaction: the
-slot is paid for every digest. To anchor many outputs at once, anchor the root
-of a Merkle tree of their digests, which takes a single slot whatever the size
-of the batch. Glamsterdam is not on mainnet yet, and the anvil figures above
-use the storage pricing that mainnet still has.
+slot is paid for every digest. This is why the Ancorhash API anchors the root
+of a Merkle tree of the digests of a run: one slot, whatever the size of the
+run. The last row is a run of three outputs, measured on 2 December 2026; a
+run of a thousand costs the same. Glamsterdam is not on mainnet yet, and the
+anvil figures above use the storage pricing that mainnet still has.
 
 ### Deploying
 
@@ -200,6 +202,11 @@ compiler `v0.8.28+commit.7893614a`, licence Apache-2.0.
 | Ethereum Sepolia (chain id 11155111) | [`0x929673BD5629c84453aA1d2d733aA31836E62fCE`](https://sepolia.etherscan.io/address/0x929673BD5629c84453aA1d2d733aA31836E62fCE#code) | block 12187372 ([tx](https://sepolia.etherscan.io/tx/0xd94fbbddf3e5db636a8a99458a686d3c0f81291e029d1e2111142a21e54c57a2)) |
 
 The source is verified on Etherscan (exact match).
+
+The examples of this repository are recorded through the relayer
+`0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B`. Its first records, of
+26 November 2026, are plain digests of test files, made before the API
+recorded only roots.
 
 ### Compiler version
 
