@@ -193,6 +193,32 @@ public sealed class NotarizeFunctionTests
     }
 
     [Fact]
+    public async Task Notarize_ADocumentIdOf256Characters_IsAccepted_AndOneOf257_Returns400()
+    {
+        var longest = new string('a', 256);
+
+        var (accepted, receipt) = await PostAsync(_function.RunAsync, Single(longest, AncorhashHex));
+        var (status, body) = await PostAsync(_function.RunAsync, Single(longest + "a", OtherHex));
+
+        Assert.Equal(StatusCodes.Status200OK, accepted);
+        Assert.Equal(longest, receipt.GetProperty("document_id").GetString());
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+        Assert.Equal("document_id must be at most 256 characters.", body.GetProperty("detail").GetString());
+        Assert.Single(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task NotarizeBatch_ADocumentIdOf257Characters_Returns400NamingTheItem()
+    {
+        var (status, body) = await PostAsync(
+            _function.RunBatchAsync, Batch(("a.pdf", AncorhashHex), (new string('b', 257), OtherHex)));
+
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+        Assert.Equal("items[1].document_id must be at most 256 characters.", body.GetProperty("detail").GetString());
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
     public async Task Notarize_UnsupportedChain_Returns400()
     {
         var payload = new { document_id = "a.pdf", document_hash = AncorhashHex, chain_id = 1 };

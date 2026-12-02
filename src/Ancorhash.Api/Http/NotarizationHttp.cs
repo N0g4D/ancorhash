@@ -16,6 +16,18 @@ namespace Ancorhash.Api.Http;
 /// </summary>
 internal static class NotarizationHttp
 {
+    /// <summary>
+    /// Byte al massimo per il body di /notarize e /notarize/batch: 1 MB. Un run di
+    /// 1.000 documenti con gli identificativi più lunghi sta sotto i 400 KB.
+    /// </summary>
+    public const int MaxBodyBytes = 1024 * 1024;
+
+    /// <summary>
+    /// Byte al massimo per il body della demo: 16 KB. Una sua richiesta è un digest,
+    /// un chain id, un identificativo e il token di Turnstile, che arriva a 2 KB.
+    /// </summary>
+    public const int MaxDemoBodyBytes = 16 * 1024;
+
     // I due 500 hanno un testo fisso: di quello che è successo dentro, al client non
     // arriva niente. Ripetere la richiesta è sicuro perché l'ancoraggio è idempotente.
     private const string TransactionFailed = "The transaction failed. Sending the same request again is safe.";
@@ -75,18 +87,36 @@ internal static class NotarizationHttp
         }
     }
 
-    /// <summary>Body JSON della richiesta, oppure la risposta 400 che lo rifiuta.</summary>
+    /// <summary>
+    /// Body JSON della richiesta, oppure la risposta che lo rifiuta: 413 se supera
+    /// <paramref name="maxBytes"/>, 400 se non è il JSON atteso.
+    /// </summary>
+    /// <param name="request">La richiesta arrivata alla Function.</param>
+    /// <param name="maxBytes">Byte al massimo per il body: <see cref="MaxBodyBytes"/> o <see cref="MaxDemoBodyBytes"/>.</param>
+    /// <param name="cancellationToken">Il token della richiesta.</param>
     public static async Task<(T? Payload, IActionResult? Error)> ReadJsonAsync<T>(
         HttpRequest request,
+        int maxBytes,
         CancellationToken cancellationToken)
         where T : class
     {
+        // Una richiesta che dichiara la sua lunghezza riceve la risposta prima che se
+        // ne legga un byte.
+        if (request.ContentLength > maxBytes)
+        {
+            return (null, TooLarge(maxBytes));
+        }
+
         if (!request.HasJsonContentType())
         {
             return (null, Error(StatusCodes.Status400BadRequest,
                 "The body must be JSON (Content-Type: application/json)."));
         }
 
+        // Senza Content-Length, come con Transfer-Encoding: chunked, la lunghezza si
+        // scopre solo leggendo: il limite vale durante la lettura, che lì si ferma.
+        var body = request.Body;
+        request.Body = new SizeLimitedStream(body, maxBytes);
         try
         {
             var payload = await request.ReadFromJsonAsync<T>(cancellationToken);
@@ -97,6 +127,14 @@ internal static class NotarizationHttp
         catch (JsonException)
         {
             return (null, Error(StatusCodes.Status400BadRequest, "Invalid JSON body."));
+        }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return (null, TooLarge(maxBytes));
+        }
+        finally
+        {
+            request.Body = body;
         }
     }
 
@@ -117,6 +155,10 @@ internal static class NotarizationHttp
             ? new ObjectResult(body) { StatusCode = StatusCodes.Status202Accepted }
             : new OkObjectResult(body);
     }
+
+    private static ObjectResult TooLarge(int maxBytes) =>
+        Error(StatusCodes.Status413PayloadTooLarge,
+            $"The request body is too large: the limit is {maxBytes} bytes.");
 
     private static string? ExplorerUrl(BlockchainOptions blockchainOptions, int chainId) =>
         blockchainOptions.Networks.TryGetValue(chainId, out var network)

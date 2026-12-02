@@ -25,6 +25,8 @@ namespace Ancorhash.Api.Functions;
 /// con l'orario originale, mai un errore. 202 se la transazione è partita ma la
 /// receipt non è arrivata in tempo: ripetere la stessa richiesta è sicuro e
 /// restituisce l'orario di ancoraggio.
+/// Limiti su ciò che entra: un body oltre 1 MB è un 413, anche senza Content-Length,
+/// e un document_id oltre i 256 caratteri è un 400.
 /// Autenticazione: header X-Api-Key e rate limit per chiave, con il controllo
 /// comune agli endpoint delle integrazioni (<see cref="ApiKeyGate"/>): il trigger è
 /// anonimo, la chiave la verifica il codice e non l'host. Niente Turnstile: i client
@@ -58,7 +60,7 @@ public sealed class NotarizeFunction(
             return rejected;
         }
 
-        var (payload, invalidBody) = await ReadJsonAsync<NotarizeHttpRequest>(request, cancellationToken);
+        var (payload, invalidBody) = await ReadJsonAsync<NotarizeHttpRequest>(request, MaxBodyBytes, cancellationToken);
         if (payload is null)
         {
             return invalidBody!;
@@ -81,7 +83,8 @@ public sealed class NotarizeFunction(
             return rejected;
         }
 
-        var (payload, invalidBody) = await ReadJsonAsync<NotarizeBatchHttpRequest>(request, cancellationToken);
+        var (payload, invalidBody) = await ReadJsonAsync<NotarizeBatchHttpRequest>(
+            request, MaxBodyBytes, cancellationToken);
         if (payload is null)
         {
             return invalidBody!;

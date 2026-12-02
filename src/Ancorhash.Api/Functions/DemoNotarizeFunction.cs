@@ -46,7 +46,8 @@ public sealed class DemoNotarizeFunction(
 
     private async Task<IActionResult> NotarizeAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        var (payload, invalidBody) = await ReadJsonAsync<DemoNotarizeHttpRequest>(request, cancellationToken);
+        var (payload, invalidBody) = await ReadJsonAsync<DemoNotarizeHttpRequest>(
+            request, MaxDemoBodyBytes, cancellationToken);
         if (payload is null)
         {
             return invalidBody!;

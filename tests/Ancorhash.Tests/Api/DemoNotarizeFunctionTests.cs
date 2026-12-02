@@ -175,6 +175,24 @@ public sealed class DemoNotarizeFunctionTests
     }
 
     [Fact]
+    public async Task ADocumentIdOf257Characters_Returns400()
+    {
+        var payload = new
+        {
+            document_id = new string('a', 257),
+            document_hash = AncorhashHex,
+            chain_id = Sepolia,
+            turnstile_token = FakeTurnstileValidator.ValidToken,
+        };
+
+        var (status, body) = await FunctionHttp.PostJsonAsync(_function.RunAsync, payload);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+        Assert.Equal("document_id must be at most 256 characters.", body.GetProperty("detail").GetString());
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
     public async Task AFailedTransaction_Returns500WithAFixedMessage_AndTheExceptionGoesOnlyToTheLog()
     {
         _relayer.Failure = new BlockchainTransactionException(

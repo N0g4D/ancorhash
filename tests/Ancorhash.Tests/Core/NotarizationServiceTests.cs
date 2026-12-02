@@ -123,6 +123,35 @@ public sealed class NotarizationServiceTests
     }
 
     [Fact]
+    public async Task NotarizeAsync_AcceptsADocumentIdOf256Characters_AndRejectsOneOf257_BeforeReachingTheRelayer()
+    {
+        Assert.Equal(256, NotarizationService.MaxDocumentIdLength);
+        var longest = new string('a', 256);
+
+        var result = await _service.NotarizeAsync(new NotarizationCommand(longest, AncorhashHex, ChainId), Ct);
+        var ex = await Assert.ThrowsAsync<NotarizationValidationException>(
+            () => _service.NotarizeAsync(new NotarizationCommand(longest + "a", AncorhashHex, ChainId), Ct));
+
+        Assert.Equal(longest, Assert.Single(result.Documents).DocumentId);
+        Assert.Equal("document_id must be at most 256 characters.", ex.Message);
+        Assert.Single(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task NotarizeBatchAsync_RejectsADocumentIdOf257Characters_NamingTheItem()
+    {
+        var command = new BatchNotarizationCommand(
+            [new NotarizationItem(new string('a', 256), AncorhashHex), new NotarizationItem(new string('b', 257), AncorhashHex)],
+            ChainId);
+
+        var ex = await Assert.ThrowsAsync<NotarizationValidationException>(
+            () => _service.NotarizeBatchAsync(command, Ct));
+
+        Assert.Equal("items[1].document_id must be at most 256 characters.", ex.Message);
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
     public void TheDigestsOfTheRunOfAppendixB_AreTheSha256OfItsOutputs()
     {
         Assert.All(RunOfThreeOutputs.Outputs, output => Assert.Equal(

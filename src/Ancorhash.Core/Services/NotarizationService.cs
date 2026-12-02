@@ -32,6 +32,13 @@ public sealed class NotarizationService(
     /// </summary>
     public const int MaxBatchSize = 1000;
 
+    /// <summary>
+    /// Caratteri al massimo per l'identificativo di un documento, contati come li
+    /// conta <see cref="string.Length"/>. L'identificativo torna nella ricevuta così
+    /// com'è: senza un limite, la dimensione di una ricevuta la deciderebbe chi chiama.
+    /// </summary>
+    public const int MaxDocumentIdLength = 256;
+
     // I messaggi di validazione sono in inglese: arrivano al client così come sono,
     // nel detail di un 400.
     private const string DigestFormat =
@@ -138,6 +145,12 @@ public sealed class NotarizationService(
         if (string.IsNullOrWhiteSpace(documentId))
         {
             throw new NotarizationValidationException($"{fieldPrefix}document_id is required.");
+        }
+
+        if (documentId.Length > MaxDocumentIdLength)
+        {
+            throw new NotarizationValidationException(
+                $"{fieldPrefix}document_id must be at most {MaxDocumentIdLength} characters.");
         }
 
         if (!Digest.TryParse(documentHash, out var digest))
