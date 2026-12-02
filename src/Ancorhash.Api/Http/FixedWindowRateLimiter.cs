@@ -4,9 +4,10 @@ using Microsoft.Extensions.Caching.Memory;
 namespace Ancorhash.Api.Http;
 
 /// <summary>
-/// Rate limit a finestra fissa: ogni partizione (un IP sulla demo, una chiave API
-/// sulle integrazioni) ha un contatore in IMemoryCache che scade con la sua
-/// finestra. In memoria, quindi per istanza: accettabile su testnet, da rivedere
+/// Rate limit a finestra fissa: ogni partizione (un IP sulla demo, la demo intera
+/// per il suo tetto giornaliero, una chiave API sulle integrazioni) ha un contatore
+/// in IMemoryCache che scade con la sua finestra. In memoria, quindi per istanza, e
+/// da zero quando l'istanza viene riciclata: accettabile su testnet, da rivedere
 /// prima di mainnet.
 /// </summary>
 public sealed class FixedWindowRateLimiter(IMemoryCache cache, TimeProvider timeProvider)
@@ -15,7 +16,7 @@ public sealed class FixedWindowRateLimiter(IMemoryCache cache, TimeProvider time
 
     /// <summary>Conta una richiesta nella partizione indicata.</summary>
     /// <param name="partition">
-    /// Chiave del contatore, ad esempio <c>demo-ip:203.0.113.7</c>. Mai un segreto:
+    /// Chiave del contatore, ad esempio <c>demo-ip:203.0.113.7</c> o <c>demo-day</c>. Mai un segreto:
     /// per una chiave API si usa il suo identificativo, ricavato dall'hash.
     /// </param>
     /// <param name="limit">Richieste ammesse nella finestra.</param>

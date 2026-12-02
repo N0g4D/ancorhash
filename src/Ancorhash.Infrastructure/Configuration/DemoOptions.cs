@@ -23,4 +23,16 @@ public sealed class DemoOptions
     /// </summary>
     [Range(0, 5, ErrorMessage = "Demo:TrustedProxyCount deve essere tra 0 e 5: è il numero di proxy davanti all'app.")]
     public int TrustedProxyCount { get; init; } = 1;
+
+    /// <summary>
+    /// Tetto della demo per tutta la giornata (variabile d'ambiente
+    /// Demo__MaxRequestsPerDay): quante richieste a /api/v1/demo/notarize possono
+    /// superare Turnstile in una finestra di 24 ore, contate insieme da qualunque
+    /// indirizzo arrivino. Il limite per IP ferma un indirizzo solo: questo protegge i
+    /// fondi del relayer da molti indirizzi insieme. Oltre il tetto la risposta è 429
+    /// con Retry-After. Il contatore è in memoria come gli altri, quindi riparte da
+    /// zero quando l'istanza viene riciclata.
+    /// </summary>
+    [Range(1, 100_000, ErrorMessage = "Demo:MaxRequestsPerDay deve essere tra 1 e 100000: è il tetto di richieste della demo in 24 ore.")]
+    public int MaxRequestsPerDay { get; init; } = 500;
 }

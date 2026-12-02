@@ -37,7 +37,13 @@ public sealed class RequestBodyLimitTests
 
         _api = new NotarizeFunction(service, TestApiKeys.Gate(), options, NullLogger<NotarizeFunction>.Instance);
         _demo = new DemoNotarizeFunction(
-            service, _turnstile, TestClientIp.Resolver(), options, NullLogger<DemoNotarizeFunction>.Instance);
+            service,
+            _turnstile,
+            TestClientIp.Resolver(),
+            TestDemo.RateLimiter(),
+            options,
+            TestDemo.Options(),
+            NullLogger<DemoNotarizeFunction>.Instance);
     }
 
     /// <summary>Gli endpoint che leggono un body.</summary>

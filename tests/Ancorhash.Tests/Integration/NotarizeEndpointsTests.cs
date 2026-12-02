@@ -173,6 +173,25 @@ public sealed class NotarizeEndpointsTests(AnvilFixture anvil)
         Assert.Equal(0, await anvil.GetAnchoredAtAsync(digest, anvil.ExternalSignerAddress));
     }
 
+    [Fact]
+    public async Task Demo_OverTheDailyCeiling_SendsNothing()
+    {
+        SkipWithoutAnvil();
+        var demo = anvil.CreateDemoNotarizeFunction(anvil.CreateRelayer(), maxRequestsPerDay: 1);
+        var (withinTheCeiling, refused) = (RandomDigest(), RandomDigest());
+
+        var (firstStatus, _) = await FunctionHttp.PostJsonAsync(demo.RunAsync, DemoPayload(withinTheCeiling));
+        var nonceAfterFirst = await anvil.GetNonceAsync(anvil.RelayerAddress);
+        var second = await FunctionHttp.PostJsonAsync(demo.RunAsync, DemoPayload(refused));
+
+        Assert.Equal(StatusCodes.Status200OK, firstStatus);
+        Assert.NotEqual(0L, await anvil.GetAnchoredAtAsync(RunOfOne.RootOf(withinTheCeiling), anvil.RelayerAddress));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, second.Status);
+        Assert.InRange(int.Parse(second.Headers.RetryAfter.ToString()), 1, 86400);
+        Assert.Equal(nonceAfterFirst, await anvil.GetNonceAsync(anvil.RelayerAddress));
+        Assert.Equal(0L, await anvil.GetAnchoredAtAsync(RunOfOne.RootOf(refused), anvil.RelayerAddress));
+    }
+
     private static object DemoPayload(Digest digest) => new
     {
         document_id = "report.pdf",

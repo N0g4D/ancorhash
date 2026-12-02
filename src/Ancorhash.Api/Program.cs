@@ -45,7 +45,8 @@ builder.Services.AddOpenTelemetry()
 // .UseAzureMonitorExporter();
 
 builder.Services.AddMemoryCache();
-// Contatori in memoria, quindi per istanza: per IP sulla demo, per chiave API sulle integrazioni.
+// Contatori in memoria, quindi per istanza: per IP e per l'intera giornata sulla demo,
+// per chiave API sulle integrazioni.
 builder.Services.AddSingleton<FixedWindowRateLimiter>();
 // Chiave API e limite per chiave: lo stesso controllo per ogni endpoint delle integrazioni.
 builder.Services.AddSingleton<ApiKeyGate>();

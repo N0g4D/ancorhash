@@ -28,30 +28,7 @@ public sealed class DemoNotarizeFunctionTests
     private readonly LogRecorder _logs = new();
     private readonly DemoNotarizeFunction _function;
 
-    public DemoNotarizeFunctionTests()
-    {
-        var options = Options.Create(new BlockchainOptions
-        {
-            RegistryAddress = FakeRegistryRelayer.Registry,
-            Networks =
-            {
-                [Sepolia] = new NetworkConfig
-                {
-                    RpcUrl = "https://sepolia.example.org",
-                    ExplorerUrl = "https://sepolia.etherscan.io/",
-                    IsTestnet = true,
-                },
-                [Mainnet] = new NetworkConfig { RpcUrl = "https://mainnet.example.org", IsTestnet = false },
-            },
-        });
-
-        _function = new DemoNotarizeFunction(
-            new NotarizationService(_relayer, NullLogger<NotarizationService>.Instance),
-            _turnstile,
-            TestClientIp.Resolver(),
-            options,
-            _logs.For<DemoNotarizeFunction>());
-    }
+    public DemoNotarizeFunctionTests() => _function = CreateFunction();
 
     [Fact]
     public async Task TheDigestOfAppendixC_OnATestnet_AnchorsTheRootOfARunOfOne_AndReturns200WithTheSameReceiptAsTheApi_WithoutAnApiKey()
@@ -250,6 +227,109 @@ public sealed class DemoNotarizeFunctionTests
         Assert.Empty(_relayer.Calls);
     }
 
+    [Fact]
+    public async Task TheRequestAfterTheDailyCeiling_Returns429WithRetryAfter_AndTheFirstOfTheNextWindowIsAccepted()
+    {
+        var clock = new ManualTimeProvider();
+        var function = CreateFunction(maxRequestsPerDay: 3, clock);
+
+        // La finestra di 24 ore parte dalla prima richiesta che supera Turnstile.
+        var first = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(1), Sepolia));
+        clock.Advance(TimeSpan.FromHours(1));
+        var second = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(2), Sepolia));
+        var third = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(3), Sepolia));
+
+        var fourth = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(4), Sepolia));
+
+        Assert.Equal([200, 200, 200], new[] { first.Status, second.Status, third.Status });
+        Assert.Equal(StatusCodes.Status429TooManyRequests, fourth.Status);
+        // Mancano 23 ore alla fine della finestra.
+        Assert.Equal("82800", fourth.Headers.RetryAfter.ToString());
+        Assert.Equal("error", fourth.Body.GetProperty("status").GetString());
+        Assert.Equal(
+            "The demo has reached its daily limit. Try again later.",
+            fourth.Body.GetProperty("detail").GetString());
+        Assert.Equal(3, _relayer.Calls.Count);
+        Assert.Contains("tetto giornaliero", _logs.Text);
+
+        // Fino all'ultimo secondo della finestra, poi la prima richiesta di quella nuova.
+        clock.Advance(TimeSpan.FromHours(23) - TimeSpan.FromSeconds(1));
+        var atTheLastSecond = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(4), Sepolia));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var inTheNextWindow = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(4), Sepolia));
+
+        Assert.Equal(StatusCodes.Status429TooManyRequests, atTheLastSecond.Status);
+        Assert.Equal("1", atTheLastSecond.Headers.RetryAfter.ToString());
+        Assert.Equal(StatusCodes.Status200OK, inTheNextWindow.Status);
+        Assert.Equal(4, _relayer.Calls.Count);
+    }
+
+    [Fact]
+    public async Task TheDailyCeiling_IsOneForAllTheAddresses()
+    {
+        // Il limite per IP ferma un indirizzo; questo ferma molti indirizzi insieme.
+        var function = CreateFunction(maxRequestsPerDay: 3);
+        var statuses = new List<int>();
+
+        for (var client = 1; client <= 5; client++)
+        {
+            var (status, _) = await FunctionHttp.PostJsonAsync(
+                function.RunAsync, Payload(Digest(client), Sepolia), ("X-Forwarded-For", $"203.0.113.{client}"));
+            statuses.Add(status);
+        }
+
+        Assert.Equal([200, 200, 200, 429, 429], statuses);
+        Assert.Equal(3, _relayer.Calls.Count);
+    }
+
+    [Fact]
+    public async Task RequestsThatFailTurnstile_DoNotCountAgainstTheDailyCeiling()
+    {
+        var function = CreateFunction(maxRequestsPerDay: 2);
+        var forged = new { document_id = "demo", document_hash = Digest(9), chain_id = Sepolia, turnstile_token = "forged" };
+
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            var (status, _) = await FunctionHttp.PostJsonAsync(function.RunAsync, forged);
+            Assert.Equal(StatusCodes.Status403Forbidden, status);
+        }
+
+        var first = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(1), Sepolia));
+        var second = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(2), Sepolia));
+        var third = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(3), Sepolia));
+
+        Assert.Equal([200, 200, 429], new[] { first.Status, second.Status, third.Status });
+    }
+
+    [Fact]
+    public async Task EveryRequestThatPassesTurnstile_CountsAgainstTheDailyCeiling_AlsoWhenItSendsNoTransaction()
+    {
+        var function = CreateFunction(maxRequestsPerDay: 3);
+
+        // Un digest non valido, un output nuovo e lo stesso output un'altra volta.
+        var invalid = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload("abc", Sepolia));
+        var anchored = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(1), Sepolia));
+        var alreadyAnchored = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(1), Sepolia));
+        var overTheCeiling = await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(1), Sepolia));
+
+        Assert.Equal(
+            [400, 200, 200, 429],
+            new[] { invalid.Status, anchored.Status, alreadyAnchored.Status, overTheCeiling.Status });
+        Assert.Equal(1, _relayer.TransactionCount);
+    }
+
+    [Fact]
+    public async Task OverTheDailyCeiling_ARequestWithoutAValidToken_IsStillA403()
+    {
+        var function = CreateFunction(maxRequestsPerDay: 1);
+        var forged = new { document_id = "demo", document_hash = Digest(2), chain_id = Sepolia, turnstile_token = "forged" };
+        await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(Digest(1), Sepolia));
+
+        var (status, _) = await FunctionHttp.PostJsonAsync(function.RunAsync, forged);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, status);
+    }
+
     [Theory]
     [InlineData("/api/v1/demo/notarize", true)]
     [InlineData("/api/v1/demo/notarize/", true)]
@@ -263,6 +343,38 @@ public sealed class DemoNotarizeFunctionTests
     {
         Assert.Equal(limited, RateLimitingMiddleware.AppliesTo(new PathString(path)));
     }
+
+    /// <param name="maxRequestsPerDay">Il tetto giornaliero della demo; senza, quello predefinito.</param>
+    /// <param name="clock">L'orologio dei contatori; senza, quello di sistema.</param>
+    private DemoNotarizeFunction CreateFunction(int? maxRequestsPerDay = null, ManualTimeProvider? clock = null)
+    {
+        var options = Options.Create(new BlockchainOptions
+        {
+            RegistryAddress = FakeRegistryRelayer.Registry,
+            Networks =
+            {
+                [Sepolia] = new NetworkConfig
+                {
+                    RpcUrl = "https://sepolia.example.org",
+                    ExplorerUrl = "https://sepolia.etherscan.io/",
+                    IsTestnet = true,
+                },
+                [Mainnet] = new NetworkConfig { RpcUrl = "https://mainnet.example.org", IsTestnet = false },
+            },
+        });
+
+        return new DemoNotarizeFunction(
+            new NotarizationService(_relayer, NullLogger<NotarizationService>.Instance),
+            _turnstile,
+            TestClientIp.Resolver(),
+            TestDemo.RateLimiter(clock),
+            options,
+            TestDemo.Options(maxRequestsPerDay),
+            _logs.For<DemoNotarizeFunction>());
+    }
+
+    /// <summary>Un digest valido per ogni numero.</summary>
+    private static string Digest(int number) => $"0x{number:x64}";
 
     private static object Payload(string documentHash, int chainId) => new
     {
