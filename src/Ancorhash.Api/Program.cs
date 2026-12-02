@@ -37,12 +37,20 @@ if (!string.IsNullOrWhiteSpace(keyVaultUri))
 
 // host.json imposta telemetryMode=OpenTelemetry: senza un exporter registrato
 // i log entrano nella pipeline OTel e non vengono emessi da nessuna parte
-// (nessun output su console durante `func start`). Il console exporter li rende
-// visibili in sviluppo; in cloud si riattiva .UseAzureMonitorExporter().
-builder.Services.AddOpenTelemetry()
-    .UseFunctionsWorkerDefaults()
-    .WithLogging(logging => logging.AddConsoleExporter());
-// .UseAzureMonitorExporter();
+// (nessun output su console durante `func start`). Con
+// APPLICATIONINSIGHTS_CONNECTION_STRING il worker esporta ad Azure Monitor, che
+// legge da sé quell'impostazione; senza, come nello sviluppo locale, alla console.
+// Mai entrambi: in Azure l'host raccoglie anche la console del worker, e ogni log
+// arriverebbe due volte.
+var telemetry = builder.Services.AddOpenTelemetry().UseFunctionsWorkerDefaults();
+if (string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+{
+    telemetry.WithLogging(logging => logging.AddConsoleExporter());
+}
+else
+{
+    telemetry.UseAzureMonitorExporter();
+}
 
 builder.Services.AddMemoryCache();
 // Contatori in memoria, quindi per istanza: per IP e per l'intera giornata sulla demo,
