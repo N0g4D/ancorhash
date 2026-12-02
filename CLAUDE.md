@@ -1,9 +1,10 @@
 # Ancorhash
 
 Ancorhash proves what an automated process produced, and when. A bot, an RPA
-flow or an agent computes the SHA-256 of an output; Ancorhash anchors that
-digest on a public EVM chain through `AncorhashRegistry`, so that anyone who
-holds the output can check it later without trusting Ancorhash.
+flow or an agent computes the SHA-256 of each output; Ancorhash anchors the
+root of a Merkle tree of those digests on a public EVM chain through
+`AncorhashRegistry` and returns a receipt for each output, so that anyone who
+holds an output and its receipt can check it later without trusting Ancorhash.
 
 ## Repository map
 
@@ -18,9 +19,11 @@ holds the output can check it later without trusting Ancorhash.
 - `src/Ancorhash.Web/`: React, TypeScript, Vite front end.
 - `docs/tasks/`: planned work, one file per task. Implement a task only when
   asked to.
-- `docs/examples/`: a sample output and the receipt of its digest on Sepolia,
-  used by "Verify it yourself" in the README. Do not change them: one changed
-  byte breaks the check.
+- `docs/receipts.md`: the format of a receipt, why every record is a root, and
+  how to verify one by hand or with the script.
+- `docs/examples/`: sample outputs with their receipts on Sepolia, a single
+  output and a run of three, used by "Verify it yourself" in the README and by
+  a test. Do not change them: one changed byte breaks the check.
 - `tools/`: `verify_receipt.py`, a receipt verifier that needs only Python 3.9
   or later.
 
@@ -46,13 +49,16 @@ holds the output can check it later without trusting Ancorhash.
    keys are non-exportable secp256k1 keys in Azure Key Vault. A raw private key
    is allowed only in local development, and only when every configured network
    is a test network: the API refuses to start otherwise.
-5. Anchoring is idempotent end to end: a digest that is already anchored is a
-   success that returns the original time, never an error.
+5. Anchoring is idempotent end to end: an output, or a run, that is already
+   anchored is a success that returns the original time, never an error.
 6. The `ethrome-2026` branch is frozen. Never merge it, and bring code over
    from it only when asked to.
 7. Secrets never reach the logs, not even in part: API keys, tokens, private
    keys, connection strings. To tell API keys apart, log the identifier taken
    from their hash.
+8. Every record the API makes is the root of an RFC 9162 tree, single outputs
+   included. Never anchor a client's digest as it is: see decision 4 of
+   `docs/tasks/02-merkle-roots.md`.
 
 ## Conventions
 

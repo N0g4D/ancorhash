@@ -9,6 +9,9 @@ on:
       - "!src/Ancorhash.Contracts/broadcast/**"
       - "!src/Ancorhash.Web/**"
       - "tests/**"
+      # The receipt verifier and the examples that the tests run it on.
+      - "tools/**"
+      - "docs/examples/**"
       - "Ancorhash.slnx"
       - ".github/workflows/backend.yml"
 
@@ -32,9 +35,10 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
 
       # Without anvil and forge on the PATH the integration tests would be
-      # skipped, not failed: fail here instead.
-      - name: Check Foundry
-        run: anvil --version && forge --version
+      # skipped, not failed, and so would the tests that run
+      # tools/verify_receipt.py without python3: fail here instead.
+      - name: Check Foundry and Python
+        run: anvil --version && forge --version && python3 --version
 
       - name: Build
         run: dotnet build Ancorhash.slnx

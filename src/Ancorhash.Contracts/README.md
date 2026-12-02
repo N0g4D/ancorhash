@@ -71,12 +71,12 @@ pays the gas, and the record goes to the signer.
 
 ### What a digest can be
 
-The registry treats every digest the same way. The off-chain receipt decides
-what a digest stands for:
+The registry treats every digest the same way: 32 bytes under an address.
+Whoever anchors a digest decides what it stands for:
 
-- **The SHA-256 of a file.** This is what the web app computes in the browser
-  and what PowerShell's `Get-FileHash` returns, as hex. Power Automate Desktop's
-  *Hash from file* returns the same 32 bytes in Base64.
+- **The SHA-256 of a file.** This is what PowerShell's `Get-FileHash` returns,
+  as hex. Power Automate Desktop's *Hash from file* returns the same 32 bytes
+  in Base64.
 - **The root of a Merkle tree over every output of one bot run.** One anchoring
   per run instead of one per output. Verifying a single output then needs its
   Merkle proof, which travels in the receipt.
@@ -84,12 +84,40 @@ what a digest stands for:
   line can be confirmed by guessing its content and hashing the guess. Commit
   to `H(salt ‖ content)` instead, and keep the salt in the receipt.
 
+The Ancorhash API records only roots: the root of the
+[RFC 9162](https://www.rfc-editor.org/rfc/rfc9162) tree of the digests of a
+run, and for a single output the root of a tree of one leaf,
+`SHA-256(0x00 ‖ digest)`. It never records the SHA-256 of a file as it is,
+because the registry cannot tell the two apart. A file of 65 bytes made of
+`0x01` and two hashes has, as its SHA-256, the node hash of those two hashes.
+Recorded as it is, that digest is also the root of a tree, and whoever wrote
+the file can show a receipt with a sound proof for a document that the
+anchorer never saw. In a tree the SHA-256 of a file is only ever a leaf,
+behind the `0x00` prefix, and no file can stand in for a node.
+
+That matters to anyone who anchors without the API. An address that records
+both roots and plain digests of files it did not write is open to this
+confusion:
+[why every record is a root](../../docs/receipts.md#why-every-record-is-a-root)
+has an example with its numbers.
+
 ### Verifying
 
 `anchoredAt(digest, anchorer)` is a free read from any public RPC node, or from
 the *Read contract* tab of a block explorer once the source is verified. It
-needs the content, to recompute the digest, and the anchorer's address: one
-public address per organisation, not a receipt per document.
+needs the anchored value and the anchorer's address: one public address per
+organisation.
+
+For a record made through the Ancorhash API, the anchored value is a root, not
+the SHA-256 of the file. For a single output it comes from the file alone, as
+`SHA-256(0x00 ‖ SHA-256(file))`. For an output of a run it comes from the file
+and the proof in its receipt. [Receipts](../../docs/receipts.md) describes the
+format of a receipt and how to verify one, by hand or with
+[`tools/verify_receipt.py`](../../tools/verify_receipt.py).
+
+For a plain digest that an organisation anchors on its own, the content is
+enough to recompute it, with no receipt per document. The verifier of this
+repository does not read such records: it wants a proof.
 
 Finding every anchorer of a digest without knowing any of them means scanning
 `Anchored` events. Most public RPC nodes cap the block range of a log query, so
@@ -122,12 +150,14 @@ its slot, on top of execution. Measured on Sepolia on 23 November 2026:
 |---|---|---|
 | `anchor`, a new digest ([tx](https://sepolia.etherscan.io/tx/0x76b600699b67980a1d1b26dda6ebacae8605ca0963cce7afa7ad49bbf99e4296)) | 128,238 | 128,238 |
 | `anchorBatch`, 10 new digests ([tx](https://sepolia.etherscan.io/tx/0x5a07fd5838082a0c087d9083953e32bdbc64140fcea742092a2e9cbe85414895)) | 1,146,412 | 114,641 |
+| `anchor`, the root of a run of three outputs, sent by the API ([tx](https://sepolia.etherscan.io/tx/0x0b94859334386fe424d6ecda4035b0e6ae3ae3c6270de418d3582cf15cf28d27)) | 129,058 | one record for the whole run |
 
 Under these rules a batch shares only the fixed cost of the transaction: the
-slot is paid for every digest. To anchor many outputs at once, anchor the root
-of a Merkle tree of their digests, which takes a single slot whatever the size
-of the batch. Glamsterdam is not on mainnet yet, and the anvil figures above
-use the storage pricing that mainnet still has.
+slot is paid for every digest. This is why the Ancorhash API anchors the root
+of a Merkle tree of the digests of a run: one slot, whatever the size of the
+run. The last row is a run of three outputs, measured on 2 December 2026; a
+run of a thousand costs the same. Glamsterdam is not on mainnet yet, and the
+anvil figures above use the storage pricing that mainnet still has.
 
 ### Deploying
 
@@ -172,6 +202,11 @@ compiler `v0.8.28+commit.7893614a`, licence Apache-2.0.
 | Ethereum Sepolia (chain id 11155111) | [`0x929673BD5629c84453aA1d2d733aA31836E62fCE`](https://sepolia.etherscan.io/address/0x929673BD5629c84453aA1d2d733aA31836E62fCE#code) | block 12187372 ([tx](https://sepolia.etherscan.io/tx/0xd94fbbddf3e5db636a8a99458a686d3c0f81291e029d1e2111142a21e54c57a2)) |
 
 The source is verified on Etherscan (exact match).
+
+The examples of this repository are recorded through the relayer
+`0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B`. Its first records, of
+26 November 2026, are plain digests of test files, made before the API
+recorded only roots.
 
 ### Compiler version
 

@@ -6,6 +6,9 @@ namespace Ancorhash.Core.Abstractions;
 /// Relayer on-chain EVM-agnostic: ancora digest su AncorhashRegistry per conto
 /// dei client, pagando il gas. Il relayer è l'anchorer: i record sono intestati
 /// al suo indirizzo. Implementato in Infrastructure (Nethereum).
+/// Per il registry ogni valore di 32 byte è un digest, ma chi chiama il relayer gli
+/// passa solo radici di alberi di Merkle, come fa NotarizationService: il digest di
+/// un client non va ancorato così com'è.
 /// </summary>
 public interface IBlockchainRelayer
 {

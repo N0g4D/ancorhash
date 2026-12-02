@@ -41,8 +41,8 @@ internal static class NotarizationHttp
     }
 
     /// <summary>
-    /// Esegue la notarizzazione e mappa l'esito: 200 se tutto è on-chain, 202 se
-    /// qualcosa attende la conferma, e gli errori di dominio sui codici HTTP.
+    /// Esegue la notarizzazione e mappa l'esito: 200 se la radice è on-chain, 202 se
+    /// attende la conferma, e gli errori di dominio sui codici HTTP.
     /// </summary>
     public static async Task<IActionResult> RespondAsync(
         string operation,

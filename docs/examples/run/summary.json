@@ -1,0 +1,7 @@
+{
+  "run": "2026-12-02T09:00:00Z",
+  "invoices": 4,
+  "matched": 3,
+  "exceptions": 1,
+  "matched_total_eur": "2360.40"
+}

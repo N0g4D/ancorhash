@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "document_id": "matched.csv",
+  "digest": "0x2e9b5d81b49031b08ec8c08b9ca338d37b56ff7a634d8bc4a5771a699009ae54",
+  "proof": {
+    "algorithm": "rfc9162-sha256",
+    "leaf_index": 0,
+    "tree_size": 3,
+    "audit_path": [
+      "0x1792b51aa55942db229f2e76d97d8788cc3eb02bf4a46e11c47df8a18ac5a94c",
+      "0xa75060d4da81f912887a509aa7c60deb5755415e1193815bfdd20f9098f2eb24"
+    ]
+  },
+  "root": "0x8daa911e4e145d7e020e1bdc2085c6752ca1dbb00ba4a959b920627b78445eb2",
+  "chain_id": 11155111,
+  "registry": "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
+  "anchorer": "0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B",
+  "anchored_at": "2026-12-02T11:36:48Z",
+  "anchored_at_unix": 1796211408,
+  "tx_hash": "0x0b94859334386fe424d6ecda4035b0e6ae3ae3c6270de418d3582cf15cf28d27",
+  "explorer_url": "https://sepolia.etherscan.io/tx/0x0b94859334386fe424d6ecda4035b0e6ae3ae3c6270de418d3582cf15cf28d27"
+}
