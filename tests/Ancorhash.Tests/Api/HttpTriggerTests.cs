@@ -11,7 +11,7 @@ namespace Ancorhash.Tests.Api;
 public sealed class HttpTriggerTests
 {
     [Fact]
-    public void TheEndpointsAreAnonymousAtTheTrigger_ExceptExtract_WhichStillNeedsAFunctionKey()
+    public void TheEndpointsAreTheseFive_AllAnonymousAtTheTrigger()
     {
         // Con AuthorizationLevel.Function l'host di Azure vuole una function key, che
         // una web app non può avere: demo e integrazioni si proteggono nel codice.
@@ -33,7 +33,6 @@ public sealed class HttpTriggerTests
                 "Chains: get v1/chains (Anonymous)",
                 "DemoChains: get v1/demo/chains (Anonymous)",
                 "DemoNotarize: post v1/demo/notarize (Anonymous)",
-                "Extract: post v1/extract (Function)",
                 "Notarize: post v1/notarize (Anonymous)",
                 "NotarizeBatch: post v1/notarize/batch (Anonymous)",
             ],

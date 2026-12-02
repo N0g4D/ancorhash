@@ -1,7 +1,6 @@
 using Ancorhash.Core.Abstractions;
 using Ancorhash.Infrastructure.Blockchain;
 using Ancorhash.Infrastructure.Configuration;
-using Ancorhash.Infrastructure.DocumentIntelligence;
 using Ancorhash.Infrastructure.Pricing;
 using Ancorhash.Infrastructure.Security;
 using Azure.Core;
@@ -21,7 +20,7 @@ public static class DependencyInjection
     private const string FunctionsEnvironmentConfigKey = "AZURE_FUNCTIONS_ENVIRONMENT";
 
     /// <summary>
-    /// Registra le implementazioni Infrastructure (Nethereum, Azure AI, verifica
+    /// Registra le implementazioni Infrastructure (Nethereum, Turnstile, verifica
     /// delle chiavi API) e le configurazioni con validazione fail-fast all'avvio.
     /// Il relayer firma con la chiave in Azure Key Vault di Blockchain:Relayer;
     /// Evm:RelayerPrivateKey, in chiaro, è ammessa solo nello sviluppo locale e
@@ -49,11 +48,6 @@ public static class DependencyInjection
             configuration[FunctionsEnvironmentConfigKey], "Development", StringComparison.OrdinalIgnoreCase);
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<BlockchainOptions>>(new BlockchainOptionsValidator(runsLocally)));
-
-        services.AddOptions<DocumentIntelligenceOptions>()
-            .Bind(configuration.GetSection(DocumentIntelligenceOptions.SectionName))
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
 
         services.AddOptions<TurnstileOptions>()
             .Bind(configuration.GetSection(TurnstileOptions.SectionName))
@@ -99,7 +93,6 @@ public static class DependencyInjection
         // Singleton: le transazioni pending valgono per tutta l'istanza.
         services.AddSingleton<PendingAnchorings>();
         services.AddSingleton<IBlockchainRelayer, NethereumBlockchainRelayer>();
-        services.AddSingleton<IDocumentExtractionService, AzureDocumentExtractionService>();
         return services;
     }
 

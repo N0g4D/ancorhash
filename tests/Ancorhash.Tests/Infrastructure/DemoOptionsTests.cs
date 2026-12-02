@@ -1,7 +1,5 @@
-using Ancorhash.Infrastructure;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -63,26 +61,13 @@ public sealed class DemoOptionsTests
     /// </summary>
     private static ServiceProvider BuildProvider(string? trustedProxyCount)
     {
-        var settings = new Dictionary<string, string?>
-        {
-            ["Blockchain:Relayer:KeyVaultUri"] = "https://ancorhash-test.vault.azure.net/",
-            ["Blockchain:Relayer:KeyName"] = "ancorhash-relayer",
-            ["Blockchain:RegistryAddress"] = "0x929673BD5629c84453aA1d2d733aA31836E62fCE",
-            ["Blockchain:Networks:11155111:RpcUrl"] = "https://sepolia.example.org",
-            ["Blockchain:Networks:11155111:IsTestnet"] = "true",
-            ["AI:Endpoint"] = "https://ancorhash-test.cognitiveservices.azure.com/",
-            ["Turnstile:SecretKey"] = "1x0000000000000000000000000000000AA",
-            ["Api:KeyHashes"] = TestApiKeys.Hash,
-        };
+        var settings = TestSettings.Minimal();
         // Senza valore l'impostazione manca del tutto, come una variabile d'ambiente non definita.
         if (trustedProxyCount is not null)
         {
             settings["Demo:TrustedProxyCount"] = trustedProxyCount;
         }
 
-        return new ServiceCollection()
-            .AddLogging()
-            .AddAncorhashInfrastructure(new ConfigurationBuilder().AddInMemoryCollection(settings).Build())
-            .BuildServiceProvider();
+        return TestSettings.BuildProvider(settings);
     }
 }
