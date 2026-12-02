@@ -24,7 +24,8 @@ internal static class NotarizationHttp
 
     /// <summary>
     /// Byte al massimo per il body della demo: 16 KB. Una sua richiesta è un digest,
-    /// un chain id, un identificativo e il token di Turnstile, che arriva a 2 KB.
+    /// un chain id, un identificativo e il token di Turnstile, che per la
+    /// documentazione di Cloudflare è di 2.048 caratteri al massimo.
     /// </summary>
     public const int MaxDemoBodyBytes = 16 * 1024;
 

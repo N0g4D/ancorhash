@@ -14,9 +14,11 @@ using static Ancorhash.Tests.TestVectors;
 namespace Ancorhash.Tests.Api;
 
 /// <summary>
-/// La demo pubblica, /demo/notarize: anonima, Turnstile prima di tutto, un output
-/// per richiesta e solo su reti di test. Come /notarize ancora un run di uno: la
-/// radice dell'albero che ha il digest per unica foglia, mai il digest così com'è.
+/// La demo pubblica, /demo/notarize: anonima, Turnstile prima di tutto, poi il tetto
+/// di richieste per tutta la giornata, un output per richiesta e solo su reti di
+/// test. Come /notarize ancora un run di uno: la radice dell'albero che ha il digest
+/// per unica foglia, mai il digest così com'è. Il limite sul body è in
+/// RequestBodyLimitTests, quello per IP in RateLimitingMiddlewareTests.
 /// </summary>
 public sealed class DemoNotarizeFunctionTests
 {

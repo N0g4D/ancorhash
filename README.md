@@ -222,6 +222,7 @@ Run the backend:
 ~~~bash
 dotnet run
 ~~~
+The worker writes its logs to the console. With `APPLICATIONINSIGHTS_CONNECTION_STRING` among the settings it exports them to Azure Monitor instead, and they no longer appear in the console.
 
 ### 2. Frontend setup
 In a new terminal, navigate to the Web project:
@@ -286,19 +287,23 @@ Do not create new versions of the key. The relayer always signs with the current
 
 There are two ways in: the API for integrations, which needs an API key, and the public demo that the web app uses.
 
-| Endpoint | For | Authentication | Networks |
-|---|---|---|---|
-| `POST /api/v1/notarize` | Bots, RPA flows, agents: one output | `X-Api-Key` header | Every configured network |
-| `POST /api/v1/notarize/batch` | The same, for a run: 1 to 1,000 outputs in one record | `X-Api-Key` header | Every configured network |
-| `GET /api/v1/chains` | The same: the networks to anchor on, with the estimated cost of a record | `X-Api-Key` header | Every configured network |
-| `POST /api/v1/demo/notarize` | The demo web app, one output at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) |
-| `GET /api/v1/demo/chains` | The demo web app: the networks it can anchor on | None | Test networks only (`IsTestnet` true) |
+| Endpoint | For | Authentication | Networks | Body |
+|---|---|---|---|---|
+| `POST /api/v1/notarize` | Bots, RPA flows, agents: one output | `X-Api-Key` header | Every configured network | JSON, up to 1 MB |
+| `POST /api/v1/notarize/batch` | The same, for a run: 1 to 1,000 outputs in one record | `X-Api-Key` header | Every configured network | JSON, up to 1 MB |
+| `GET /api/v1/chains` | The same: the networks to anchor on, with the estimated cost of a record | `X-Api-Key` header | Every configured network | None |
+| `POST /api/v1/demo/notarize` | The demo web app, one output at a time | Cloudflare Turnstile token | Test networks only (`IsTestnet` true) | JSON, up to 16 KB |
+| `GET /api/v1/demo/chains` | The demo web app: the networks it can anchor on | None | Test networks only (`IsTestnet` true) | None |
+
+These are all the endpoints, and none of them takes a file: the API accepts digests only.
 
 The `notarize` endpoints take digests computed by the client: 32 bytes, as 64 hex characters (with or without `0x`, any case) or as Base64, which is what Power Automate Desktop's *Hash from file* returns. The zero digest is rejected. None of them records a digest as it is: every record is the root of a Merkle tree of the digests of the request ([RFC 9162](https://www.rfc-editor.org/rfc/rfc9162), section 2.1, with SHA-256), and every output gets a receipt with the proof that leads from its digest to that root.
 
 - `POST /api/v1/notarize`: `document_id`, `document_hash`, `chain_id`. It anchors a run of one: the root is `SHA-256(0x00 || digest)`.
 - `POST /api/v1/notarize/batch`: `items` (1 to 1,000 of `{document_id, document_hash}`) and `chain_id`. It anchors the whole run with one record, and returns one receipt per item, in the same order.
 - `POST /api/v1/demo/notarize`: `document_id`, `document_hash`, `chain_id` and `turnstile_token`. Like `/notarize`, it anchors a run of one.
+
+A `document_id` is the caller's own name for an output, of 256 characters at most. It comes back in the receipt as it is, and the API does nothing else with it.
 
 ~~~bash
 curl -X POST http://localhost:7071/api/v1/notarize \
@@ -383,7 +388,23 @@ Each receipt repeats what it needs, so that it can be saved alone next to its ou
 
 A run is idempotent like a single output. The same set of digests sent again, in any order, returns HTTP 200 with `already_anchored: true`, the same root and the same receipts, now with `tx_hash: null`, and sends nothing. In an HTTP 202 the proofs are already final and only `anchored_at` is missing: send the same request again later, and store the receipts of the 200 response. An invalid digest, an empty `items` or more than 1,000 items are HTTP 400.
 
-A missing or unknown API key is HTTP 401, and a key over its rate limit gets HTTP 429 with a `Retry-After` header. On the demo, a failed Turnstile check is HTTP 403, and a network that is not a test network is HTTP 400.
+Every error has the same shape, and its `detail` is in English:
+
+~~~json
+{"status":"error","detail":"document_id must be at most 256 characters."}
+~~~
+
+| Status | When |
+|---|---|
+| 400 | The request is not valid: the body is not the JSON the endpoint expects, a digest is not valid, a `document_id` is missing or longer than 256 characters, `items` is empty or has more than 1,000 items, or `chain_id` is missing or is not a configured network. On the demo, also a network that is not a test network |
+| 401 | The API key is missing or unknown |
+| 403 | On the demo, the Turnstile check failed |
+| 413 | The body is over the limit of the endpoint: 1 MB, or 16 KB on the demo |
+| 429 | A key is over its rate limit. On the demo, an address is over its limit, or the demo is over its ceiling for the day. The `Retry-After` header has the seconds to wait |
+| 500 | The transaction failed, or something else went wrong inside. `detail` is one of two fixed sentences and says nothing about the cause, which is in the logs |
+| 502 | The node of the network could not be reached |
+
+The limit on the body holds while the body is read, so also for a request with no `Content-Length`. A run of 1,000 items with identifiers of 256 characters is under 400 KB. After a 500 or a 502, sending the same request again is safe, because anchoring is idempotent.
 
 `GET /api/v1/chains` lists the networks that `chain_id` can take, in order of name, each with the estimated cost of one record in USD. The estimate is 0 on a test network, where `is_free` is true; on any other network a 0 means that the estimate was not available. `GET /api/v1/demo/chains` answers in the same shape with the test networks only, read from the configuration:
 
@@ -446,19 +467,22 @@ Since Ancorhash pays the transaction fees, every endpoint that anchors can spend
 The API for integrations, `/api/v1/notarize`, `/api/v1/notarize/batch` and `/api/v1/chains`:
 1. **API keys:** Every request needs a valid `X-Api-Key` (HTTP 401), checked before the body is read. The API stores only the SHA-256 of each key, compares hashes in constant time, and never logs a key, not even in part: only an identifier taken from its hash. See [API keys](#api-keys).
 2. **Rate limiting per key:** 60 requests per minute per key by default, counted together on the three endpoints (HTTP 429 with `Retry-After`). Requests without a valid key do not count against any key. The counters live in memory, so the limit applies per instance: acceptable on a test network, to revisit before mainnet.
+3. **A limit on the body:** 1 MB (HTTP 413), checked after the key. A request that declares its length is refused before a byte of it is read; without `Content-Length` the reading stops at the limit.
 
 `/api/v1/chains` anchors nothing, but its estimates call the nodes and a price oracle, so it takes the same key and the same limit.
 
-The public demo has no API key, because a key in the web app's bundle would be public. Anchoring through it, `/api/v1/demo/notarize`, is protected by:
+The public demo has no API key, because a key in the web app's bundle would be public. Anchoring through it, `/api/v1/demo/notarize`, is protected by five checks, in the order a request meets them:
 1. **IP Rate Limiting:** 5 requests per minute per IP, enforced in a middleware before the function runs (HTTP 429 with `Retry-After`), so before any call to Cloudflare or to a node. An IPv6 address counts as its /64 prefix, which is what a single connection is usually assigned.
-2. **Cloudflare Turnstile:** Blocks headless browsers and automated scripts via cryptographic challenges (HTTP 403). The token is verified before the digest and the network are, and before any call to a node.
-3. **Test networks only:** One output per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
+2. **A limit on the body:** 16 KB (HTTP 413), also without `Content-Length`. A request of the demo is a digest, a chain id, an identifier and a Turnstile token of 2,048 characters at most.
+3. **Cloudflare Turnstile:** Blocks headless browsers and automated scripts via cryptographic challenges (HTTP 403). The token is verified before the digest and the network are, and before any call to a node.
+4. **A ceiling for the whole day:** `Demo__MaxRequestsPerDay` requests in 24 hours: 500 by default, from 1 to 100,000, and the API refuses to start with anything else. Every request that passes Turnstile counts, from any address and whatever its outcome, and the 24 hours start with the first of them. Over the ceiling the answer is HTTP 429 with `Retry-After`. The limit per IP stops one address: the ceiling protects the relayer's funds from many addresses at once. The counter is in memory like the others, so it starts again from zero when the instance is recycled.
+5. **Test networks only:** One output per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
 
 The IP address of the client comes from the `X-Forwarded-For` header, read from the right. Each proxy in front of the app appends the address of whoever connected to it, so only the last values can be trusted: the start of the header is whatever the caller sent. `Demo__TrustedProxyCount` is the number of those proxies: 1 by default, from 0 to 5, and the API refuses to start with anything else. The client's address is the value in that position counting from the right: the last one with one proxy, the one before it with two. When the header has fewer values, it is the first of them. When the header is missing, when that value is not an address, or when `Demo__TrustedProxyCount` is 0, it is the address of the connection. The header can be missing because the Functions runtime may consume it before the app sees it, and give the app the caller's address as the address of the connection: Azure Functions Core Tools does so locally, where a made-up `X-Forwarded-For` never reaches the API. The rate limit counts on this address, and Turnstile and the logs get it in full. After deploying, check it: the address in the log line of a 429 must be your own public address, even when the request carries a made-up X-Forwarded-For.
 
 `/api/v1/demo/chains` is open to anyone, with no Turnstile and no rate limit: it reads the configuration, calls neither the relayer nor a node, and returns only the ids and names of the test networks.
 
-On both, any failure in the RPC nodes or pricing oracles is caught, logged via OpenTelemetry, and handled gracefully without crashing the host process.
+On both, an error tells the caller nothing about the inside. A failed transaction is HTTP 500 with a fixed message, and so is any other exception in an endpoint that anchors, such as a Key Vault that refuses a signature; a node that cannot be reached is HTTP 502. The exception goes to the logs, through OpenTelemetry: to Azure Monitor when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, to the console otherwise. A failure of the price oracle only leaves the estimate of `/api/v1/chains` at 0.
 
 ---
 
