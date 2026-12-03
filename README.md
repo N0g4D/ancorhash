@@ -388,7 +388,7 @@ Each receipt repeats what it needs, so that it can be saved alone next to its ou
 
 A run is idempotent like a single output. The same set of digests sent again, in any order, returns HTTP 200 with `already_anchored: true`, the same root and the same receipts, now with `tx_hash: null`, and sends nothing. In an HTTP 202 the proofs are already final and only `anchored_at` is missing: send the same request again later, and store the receipts of the 200 response. An invalid digest, an empty `items` or more than 1,000 items are HTTP 400.
 
-Every error has the same shape, and its `detail` is in English:
+An error that the API answers with has this shape, with `detail` in English:
 
 ~~~json
 {"status":"error","detail":"document_id must be at most 256 characters."}
@@ -404,7 +404,7 @@ Every error has the same shape, and its `detail` is in English:
 | 500 | The transaction failed, or something else went wrong inside. `detail` is one of two fixed sentences and says nothing about the cause, which is in the logs |
 | 502 | The node of the network could not be reached |
 
-The limit on the body holds while the body is read, so also for a request with no `Content-Length`. A run of 1,000 items with identifiers of 256 characters is under 400 KB. After a 500 or a 502, sending the same request again is safe, because anchoring is idempotent.
+The limit on the body holds while the body is read, so also for a request with no `Content-Length`. A run of 1,000 items with identifiers of 256 ASCII characters is under 400 KB; a character outside ASCII takes more bytes, up to six when the client escapes it as `\uXXXX`. After a 500 or a 502, sending the same request again is safe, because anchoring is idempotent.
 
 `GET /api/v1/chains` lists the networks that `chain_id` can take, in order of name, each with the estimated cost of one record in USD. The estimate is 0 on a test network, where `is_free` is true; on any other network a 0 means that the estimate was not available. `GET /api/v1/demo/chains` answers in the same shape with the test networks only, read from the configuration:
 

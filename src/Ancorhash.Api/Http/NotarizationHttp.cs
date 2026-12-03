@@ -18,7 +18,9 @@ internal static class NotarizationHttp
 {
     /// <summary>
     /// Byte al massimo per il body di /notarize e /notarize/batch: 1 MB. Un run di
-    /// 1.000 documenti con gli identificativi più lunghi sta sotto i 400 KB.
+    /// 1.000 documenti con identificativi di 256 caratteri ASCII sta sotto i 400 KB;
+    /// un carattere fuori da ASCII pesa di più, fino a sei byte se il client lo
+    /// scrive come \uXXXX.
     /// </summary>
     public const int MaxBodyBytes = 1024 * 1024;
 
