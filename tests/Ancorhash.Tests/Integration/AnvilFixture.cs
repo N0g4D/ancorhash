@@ -172,11 +172,15 @@ public sealed partial class AnvilFixture : IAsyncLifetime
     /// La Function della demo sopra un relayer reale, con il Turnstile finto: con
     /// <paramref name="isTestnet"/> false anvil figura come una rete che non è di test.
     /// </summary>
-    public DemoNotarizeFunction CreateDemoNotarizeFunction(NethereumBlockchainRelayer relayer, bool isTestnet = true) => new(
+    /// <param name="maxRequestsPerDay">Il tetto giornaliero della demo; senza, quello predefinito.</param>
+    public DemoNotarizeFunction CreateDemoNotarizeFunction(
+        NethereumBlockchainRelayer relayer, bool isTestnet = true, int? maxRequestsPerDay = null) => new(
         new NotarizationService(relayer, NullLogger<NotarizationService>.Instance),
         new FakeTurnstileValidator(),
         TestClientIp.Resolver(),
+        TestDemo.RateLimiter(),
         FunctionOptions(isTestnet),
+        TestDemo.Options(maxRequestsPerDay),
         NullLogger<DemoNotarizeFunction>.Instance);
 
     private IOptions<BlockchainOptions> FunctionOptions(bool isTestnet) => Options.Create(new BlockchainOptions

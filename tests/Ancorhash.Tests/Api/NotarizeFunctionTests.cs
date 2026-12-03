@@ -8,6 +8,7 @@ using Ancorhash.Core.Merkle;
 using Ancorhash.Core.Services;
 using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
+using Azure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -185,7 +186,35 @@ public sealed class NotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
         Assert.Equal("error", body.GetProperty("status").GetString());
-        Assert.StartsWith("document_hash", body.GetProperty("detail").GetString());
+        Assert.Equal(
+            "document_hash must be a 32-byte digest: 64 hex characters (with or without the 0x prefix) or Base64. The zero digest is not allowed.",
+            body.GetProperty("detail").GetString());
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task Notarize_ADocumentIdOf256Characters_IsAccepted_AndOneOf257_Returns400()
+    {
+        var longest = new string('a', 256);
+
+        var (accepted, receipt) = await PostAsync(_function.RunAsync, Single(longest, AncorhashHex));
+        var (status, body) = await PostAsync(_function.RunAsync, Single(longest + "a", OtherHex));
+
+        Assert.Equal(StatusCodes.Status200OK, accepted);
+        Assert.Equal(longest, receipt.GetProperty("document_id").GetString());
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+        Assert.Equal("document_id must be at most 256 characters.", body.GetProperty("detail").GetString());
+        Assert.Single(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task NotarizeBatch_ADocumentIdOf257Characters_Returns400NamingTheItem()
+    {
+        var (status, body) = await PostAsync(
+            _function.RunBatchAsync, Batch(("a.pdf", AncorhashHex), (new string('b', 257), OtherHex)));
+
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+        Assert.Equal("items[1].document_id must be at most 256 characters.", body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -197,7 +226,7 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunAsync, payload);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Contains("chain_id 1", body.GetProperty("detail").GetString());
+        Assert.Equal("The EVM network with chain_id 1 is not supported.", body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -205,32 +234,157 @@ public sealed class NotarizeFunctionTests
     {
         _relayer.Failure = new BlockchainUnavailableException("RPC giù");
 
-        var (status, _) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var (status, body) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
 
         Assert.Equal(StatusCodes.Status502BadGateway, status);
+        Assert.Equal(
+            "The blockchain node could not be reached. Try again later.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("RPC giù", body.GetRawText());
     }
 
     [Fact]
-    public async Task Notarize_TransactionRejected_Returns500()
+    public async Task AFailedTransaction_Returns500WithAFixedMessage_AndTheExceptionGoesOnlyToTheLog()
     {
-        _relayer.Failure = new BlockchainTransactionException("insufficient funds for gas");
+        _relayer.Failure = new BlockchainTransactionException(
+            "Broadcast rifiutato dal nodo RPC (chain 11155111) dopo 3 tentativi: insufficient funds for gas * price + value",
+            new InvalidOperationException("balance 0, tx cost 2500000000000000"));
+
+        var single = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var batch = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex)));
+
+        foreach (var (status, body) in new[] { single, batch })
+        {
+            Assert.Equal(StatusCodes.Status500InternalServerError, status);
+            Assert.Equal(["status", "detail"], Names(body));
+            Assert.Equal("error", body.GetProperty("status").GetString());
+            Assert.Equal(
+                "The transaction failed. Sending the same request again is safe.",
+                body.GetProperty("detail").GetString());
+            // Né il messaggio dell'eccezione né quello della sua causa.
+            Assert.DoesNotContain("insufficient funds", body.GetRawText());
+            Assert.DoesNotContain("balance", body.GetRawText());
+        }
+
+        Assert.Contains("insufficient funds for gas", _logs.Text);
+        Assert.Contains("balance 0, tx cost 2500000000000000", _logs.Text);
+    }
+
+    [Fact]
+    public async Task AnUnexpectedException_Returns500WithAFixedMessage_AndIsLoggedWithTheException()
+    {
+        // Un Key Vault che rifiuta la firma: un'eccezione che il relayer non traduce.
+        _relayer.Failure = new RequestFailedException(
+            403, "Caller is not authorized to perform action on resource. Vault: ancorhash-kv;location=northeurope");
+
+        var single = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
+        var batch = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex)));
+
+        foreach (var (status, body) in new[] { single, batch })
+        {
+            Assert.Equal(StatusCodes.Status500InternalServerError, status);
+            Assert.Equal(["status", "detail"], Names(body));
+            Assert.Equal("error", body.GetProperty("status").GetString());
+            Assert.Equal(
+                "Internal error. Sending the same request again is safe.",
+                body.GetProperty("detail").GetString());
+            Assert.DoesNotContain("authorized", body.GetRawText());
+            Assert.DoesNotContain("ancorhash-kv", body.GetRawText());
+        }
+
+        Assert.Contains("Error: Notarize: errore inatteso", _logs.Text);
+        Assert.Contains("Error: NotarizeBatch: errore inatteso", _logs.Text);
+        Assert.Contains("Azure.RequestFailedException", _logs.Text);
+        Assert.Contains("Vault: ancorhash-kv", _logs.Text);
+    }
+
+    [Fact]
+    public async Task ATimeoutInsideTheApi_IsAnUnexpectedException_NotACancellation()
+    {
+        // La richiesta è ancora viva: a scadere è stata un'attesa interna.
+        _relayer.Failure = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout");
 
         var (status, body) = await PostAsync(_function.RunAsync, Single("a.pdf", AncorhashHex));
 
         Assert.Equal(StatusCodes.Status500InternalServerError, status);
-        Assert.Equal("insufficient funds for gas", body.GetProperty("detail").GetString());
+        Assert.Equal(
+            "Internal error. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.Contains("HttpClient.Timeout", _logs.Text);
+    }
+
+    [Fact]
+    public async Task WhenTheBodyCannotBeRead_Returns500WithTheFixedMessage_AndTheExceptionGoesOnlyToTheLog()
+    {
+        // Non solo l'ancoraggio: ogni eccezione dell'endpoint finisce nello stesso 500.
+        var (status, body) = await FunctionHttp.PostStreamAsync(
+            _function.RunAsync,
+            new BrokenBody(),
+            contentLength: null,
+            TestContext.Current.CancellationToken,
+            "application/json",
+            TestApiKeys.Header);
+
+        Assert.Equal(StatusCodes.Status500InternalServerError, status);
+        Assert.Equal(
+            "Internal error. Sending the same request again is safe.",
+            body.GetProperty("detail").GetString());
+        Assert.DoesNotContain("10.0.0.5", body.GetRawText());
+        Assert.Contains("Connection reset by peer 10.0.0.5:44321", _logs.Text);
+        Assert.Empty(_relayer.Calls);
+    }
+
+    [Fact]
+    public async Task WhenTheClientGoesAwayDuringTheAnchoring_TheCancellationIsNotTurnedIntoAnError()
+    {
+        // Il token è ancora vivo mentre la Function legge la richiesta: si spegne quando
+        // il relayer sta già lavorando, come durante l'attesa di una receipt.
+        using var gone = new CancellationTokenSource();
+        _relayer.OnAnchor = gone.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => FunctionHttp.PostStreamAsync(
+            _function.RunAsync,
+            new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Single("a.pdf", AncorhashHex))),
+            contentLength: null,
+            gone.Token,
+            "application/json",
+            TestApiKeys.Header));
+
+        Assert.Single(_relayer.Calls);
+        Assert.DoesNotContain("Error:", _logs.Text);
+    }
+
+    [Fact]
+    public async Task WhenTheClientIsAlreadyGone_TheCancellationIsNotTurnedIntoAnError()
+    {
+        // Qui la cancellazione arriva già alla lettura del body: al relayer non si arriva.
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => FunctionHttp.PostStreamAsync(
+            _function.RunAsync,
+            new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Single("a.pdf", AncorhashHex))),
+            contentLength: null,
+            gone.Token,
+            "application/json",
+            TestApiKeys.Header));
+
+        Assert.Empty(_relayer.Calls);
+        Assert.DoesNotContain("Error:", _logs.Text);
     }
 
     [Theory]
-    [InlineData("text/plain", "{}", "Il body deve essere JSON")]
-    [InlineData("application/json", "{ not json", "Body JSON non valido.")]
-    [InlineData("application/json", "null", "Body della richiesta mancante.")]
+    [InlineData("text/plain", "{}", "The body must be JSON (Content-Type: application/json).")]
+    [InlineData("application/json", "{ not json", "Invalid JSON body.")]
+    [InlineData("application/json", "{\"chain_id\": \"Sepolia\"}", "Invalid JSON body.")]
+    [InlineData("application/json", "", "Invalid JSON body.")]
+    [InlineData("application/json", "null", "The request body is missing.")]
     public async Task Notarize_MalformedBody_Returns400(string contentType, string rawBody, string expectedDetail)
     {
         var (status, body) = await FunctionHttp.PostRawAsync(_function.RunAsync, rawBody, contentType, TestApiKeys.Header);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.StartsWith(expectedDetail, body.GetProperty("detail").GetString());
+        Assert.Equal(expectedDetail, body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -417,7 +571,7 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunBatchAsync, payload);
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.Equal("items deve contenere da 1 a 1000 documenti.", body.GetProperty("detail").GetString());
+        Assert.Equal("items must contain from 1 to 1000 documents.", body.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -427,7 +581,7 @@ public sealed class NotarizeFunctionTests
         var (status, body) = await PostAsync(_function.RunBatchAsync, Batch(("a.pdf", AncorhashHex), ("b.pdf", "abc")));
 
         Assert.Equal(StatusCodes.Status400BadRequest, status);
-        Assert.StartsWith("items[1].document_hash", body.GetProperty("detail").GetString());
+        Assert.StartsWith("items[1].document_hash must be a 32-byte digest", body.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -463,7 +617,9 @@ public sealed class NotarizeFunctionTests
 
         Assert.Equal(StatusCodes.Status401Unauthorized, single);
         Assert.Equal(StatusCodes.Status401Unauthorized, batch);
-        Assert.Contains("X-Api-Key", singleBody.GetProperty("detail").GetString());
+        Assert.Equal(
+            "Missing or invalid API key: send it in the X-Api-Key header.",
+            singleBody.GetProperty("detail").GetString());
         Assert.Empty(_relayer.Calls);
     }
 
@@ -492,6 +648,9 @@ public sealed class NotarizeFunctionTests
         Assert.Equal(StatusCodes.Status200OK, second.Status);
         Assert.Equal(StatusCodes.Status429TooManyRequests, third.Status);
         Assert.InRange(int.Parse(third.Headers.RetryAfter.ToString()), 1, 60);
+        Assert.Equal(
+            "Too many requests with this API key. Try again after the number of seconds in Retry-After.",
+            third.Body.GetProperty("detail").GetString());
         Assert.Equal(StatusCodes.Status200OK, otherKey.Status);
         Assert.Equal(3, _relayer.Calls.Count);
     }
@@ -587,4 +746,18 @@ public sealed class NotarizeFunctionTests
 
     /// <summary>Un hash nella forma canonica dei digest.</summary>
     private static string Hex(byte[] hash) => "0x" + Convert.ToHexStringLower(hash);
+
+    /// <summary>Un body la cui lettura fallisce, come su una connessione caduta a metà richiesta.</summary>
+    private sealed class BrokenBody : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw Failure();
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            throw Failure();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw Failure();
+
+        private static IOException Failure() => new("Connection reset by peer 10.0.0.5:44321");
+    }
 }

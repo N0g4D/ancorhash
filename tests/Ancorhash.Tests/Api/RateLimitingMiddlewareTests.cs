@@ -40,7 +40,10 @@ public sealed class RateLimitingMiddlewareTests
 
         Assert.Equal(StatusCodes.Status429TooManyRequests, sixth.StatusCode);
         Assert.InRange(int.Parse(sixth.Headers.RetryAfter.ToString()), 1, 60);
-        Assert.StartsWith("Troppe richieste", Body(sixth).GetProperty("detail").GetString());
+        Assert.Equal("error", Body(sixth).GetProperty("status").GetString());
+        Assert.Equal(
+            "Too many requests from this address. Try again in a minute.",
+            Body(sixth).GetProperty("detail").GetString());
         Assert.Equal(5, _functionRuns);
         // Nel log l'indirizzo vero del client, non quello che ha scritto lui.
         Assert.Contains("per IP 203.0.113.7 ", _logs.Text);

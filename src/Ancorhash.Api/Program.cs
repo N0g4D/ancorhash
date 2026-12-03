@@ -1,17 +1,14 @@
+using Ancorhash.Api;
 using Ancorhash.Api.Http;
 using Ancorhash.Api.Middleware;
 using Ancorhash.Core;
 using Ancorhash.Infrastructure;
 using Azure.Identity;
-using Azure.Monitor.OpenTelemetry.Exporter;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Builder;
-using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry;
-using OpenTelemetry.Logs;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 
@@ -35,17 +32,13 @@ if (!string.IsNullOrWhiteSpace(keyVaultUri))
         new DefaultAzureCredential());
 }
 
-// host.json imposta telemetryMode=OpenTelemetry: senza un exporter registrato
-// i log entrano nella pipeline OTel e non vengono emessi da nessuna parte
-// (nessun output su console durante `func start`). Il console exporter li rende
-// visibili in sviluppo; in cloud si riattiva .UseAzureMonitorExporter().
-builder.Services.AddOpenTelemetry()
-    .UseFunctionsWorkerDefaults()
-    .WithLogging(logging => logging.AddConsoleExporter());
-// .UseAzureMonitorExporter();
+// Telemetria OpenTelemetry del worker: ad Azure Monitor se c'è
+// APPLICATIONINSIGHTS_CONNECTION_STRING, altrimenti alla console.
+builder.Services.AddAncorhashTelemetry(builder.Configuration);
 
 builder.Services.AddMemoryCache();
-// Contatori in memoria, quindi per istanza: per IP sulla demo, per chiave API sulle integrazioni.
+// Contatori in memoria, quindi per istanza: per IP e per l'intera giornata sulla demo,
+// per chiave API sulle integrazioni.
 builder.Services.AddSingleton<FixedWindowRateLimiter>();
 // Chiave API e limite per chiave: lo stesso controllo per ogni endpoint delle integrazioni.
 builder.Services.AddSingleton<ApiKeyGate>();

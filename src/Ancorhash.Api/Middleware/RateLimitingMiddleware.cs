@@ -14,7 +14,9 @@ namespace Ancorhash.Api.Middleware;
 /// scatta PRIMA che la function venga eseguita, quindi prima di qualsiasi
 /// chiamata a Cloudflare o al nodo RPC. L'indirizzo è quello che dà
 /// <see cref="ClientIpResolver"/>, dal fondo di X-Forwarded-For, e un IPv6 conta per
-/// il suo /64 (<see cref="ClientAddress.Partition"/>). Gli endpoint delle integrazioni
+/// il suo /64 (<see cref="ClientAddress.Partition"/>). Il tetto della demo per tutta
+/// la giornata, che vale per tutti gli indirizzi insieme, è nella sua function, dopo
+/// Turnstile (<see cref="DemoNotarizeFunction"/>). Gli endpoint delle integrazioni
 /// hanno invece un limite per chiave API, in <see cref="ApiKeyGate"/>;
 /// /api/v1/demo/chains non ne ha, perché legge solo la configurazione.
 /// </summary>
@@ -51,7 +53,7 @@ public sealed class RateLimitingMiddleware(
             await httpContext.Response.WriteAsJsonAsync(
                 new ApiErrorResponse
                 {
-                    Detail = "Troppe richieste di notarizzazione. Riprova tra un minuto.",
+                    Detail = "Too many requests from this address. Try again in a minute.",
                 },
                 context.CancellationToken);
             return;
