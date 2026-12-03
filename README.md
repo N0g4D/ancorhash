@@ -482,7 +482,7 @@ The IP address of the client comes from the `X-Forwarded-For` header, read from 
 
 `/api/v1/demo/chains` is open to anyone, with no Turnstile and no rate limit: it reads the configuration, calls neither the relayer nor a node, and returns only the ids and names of the test networks.
 
-On both, an error tells the caller nothing about the inside. A failed transaction is HTTP 500 with a fixed message, and so is any other exception in an endpoint that anchors, such as a Key Vault that refuses a signature; a node that cannot be reached is HTTP 502. The exception goes to the logs, through OpenTelemetry: to Azure Monitor when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, to the console otherwise. A failure of the price oracle only leaves the estimate of `/api/v1/chains` at 0.
+On both, an error tells the caller nothing about the inside. A failed transaction is HTTP 500 with a fixed message, and so is any other exception in an endpoint that anchors, such as a Key Vault that refuses a signature; a node that cannot be reached is HTTP 502. The exception goes to the logs, through OpenTelemetry: to Azure Monitor when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, to the console otherwise. Every log record of the worker is exported, whether its trace is sampled or not: the sampling of the exporter applies to traces only. A failure of the price oracle only leaves the estimate of `/api/v1/chains` at 0.
 
 ---
 

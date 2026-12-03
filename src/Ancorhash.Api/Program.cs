@@ -1,17 +1,14 @@
+using Ancorhash.Api;
 using Ancorhash.Api.Http;
 using Ancorhash.Api.Middleware;
 using Ancorhash.Core;
 using Ancorhash.Infrastructure;
 using Azure.Identity;
-using Azure.Monitor.OpenTelemetry.Exporter;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Builder;
-using Microsoft.Azure.Functions.Worker.OpenTelemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry;
-using OpenTelemetry.Logs;
 
 var builder = FunctionsApplication.CreateBuilder(args);
 
@@ -35,22 +32,9 @@ if (!string.IsNullOrWhiteSpace(keyVaultUri))
         new DefaultAzureCredential());
 }
 
-// host.json imposta telemetryMode=OpenTelemetry: senza un exporter registrato
-// i log entrano nella pipeline OTel e non vengono emessi da nessuna parte
-// (nessun output su console durante `func start`). Con
-// APPLICATIONINSIGHTS_CONNECTION_STRING il worker esporta ad Azure Monitor, che
-// legge da sé quell'impostazione; senza, come nello sviluppo locale, alla console.
-// Mai entrambi: in Azure l'host raccoglie anche la console del worker, e ogni log
-// arriverebbe due volte.
-var telemetry = builder.Services.AddOpenTelemetry().UseFunctionsWorkerDefaults();
-if (string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
-{
-    telemetry.WithLogging(logging => logging.AddConsoleExporter());
-}
-else
-{
-    telemetry.UseAzureMonitorExporter();
-}
+// Telemetria OpenTelemetry del worker: ad Azure Monitor se c'è
+// APPLICATIONINSIGHTS_CONNECTION_STRING, altrimenti alla console.
+builder.Services.AddAncorhashTelemetry(builder.Configuration);
 
 builder.Services.AddMemoryCache();
 // Contatori in memoria, quindi per istanza: per IP e per l'intera giornata sulla demo,
