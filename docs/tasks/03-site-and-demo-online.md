@@ -116,23 +116,43 @@ token.
 
 **Library, in `src/lib`, with unit tests (Vitest)**
 
-- SHA-256 of a file, as today.
+- SHA-256 of a file, as today. Web Crypto needs the whole file in memory:
+  over 100 MB the library refuses the file, with a clear error that points
+  to `tools/verify_receipt.py`.
 - The Merkle proof: the root from a digest, `leaf_index`, `tree_size` and the
   audit path, with the algorithm of RFC 9162 section 2.1.3.2, and the root of
-  a run of one.
+  a run of one. In JavaScript the bitwise operators work on 32 bits: the
+  algorithm takes `leaf_index` and `tree_size` as BigInt.
 - Reading a receipt: the same checks, in the same order and with the same
   strictness as `tools/verify_receipt.py`, which is the reference. Numbers
   are JSON numbers, not strings; hashes are exactly 32 bytes in hex.
+  - The file is decoded as strict UTF-8 (`TextDecoder` with `fatal`), with
+    or without a byte order mark, as the script does.
+  - The JSON is read with `JSON.parse`: no parser is written by hand. A
+    number written `1.0` is 1 for `JSON.parse` and a float for the script,
+    so the library accepts it and the script does not. It is the one
+    difference that is accepted, and the README of the web app says so,
+    with the other points where `JSON.parse` and Python read a number
+    differently.
+  - An integer that is not a safe integer is refused: past 2^53 the library
+    would not be reading the number that is in the file.
 - The known deployments: AncorhashRegistry on Sepolia
   (`0x929673BD5629c84453aA1d2d733aA31836E62fCE`), the explorer of each chain,
   and the known anchorers. Today there is one, the relayer of the demo:
   `0xA2642Fb7fd209B3d7b875A2B88e2b3BF8d32EA7B`.
 - Reading the chain: `eth_chainId` and `eth_call` of `anchoredAt(bytes32,
-  address)` (selector `0x217a828a`) with `fetch`, against a node URL. The
-  default for Sepolia is `https://ethereum-sepolia-rpc.publicnode.com`.
-  Check from a browser that it answers a request from another origin; if it
-  does not, choose a public endpoint that does and say which in the pull
-  request.
+  address)` (selector `0x217a828a`) with `fetch`, against a node URL. What
+  the registry returns is a uint256: it is read, and compared with
+  `anchored_at_unix`, as a BigInt. The default for Sepolia is
+  `https://ethereum-sepolia-rpc.publicnode.com`. It must answer a request
+  from another origin: on 3 December 2026, with curl, it answered the
+  preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Headers:
+  content-type`) and a `POST` with `Origin`. If it stops, choose a public
+  endpoint that does and say which in the pull request.
+- The client of the demo: `GET /api/v1/demo/chains`, `POST
+  /api/v1/demo/notarize`, the receipt to download and the wait after an
+  HTTP 202, as the page `/` describes them below. `fetch` and the clock are
+  passed in from outside: the tests wait for nothing and call nobody.
 
 **Page `/`**
 
@@ -153,12 +173,25 @@ token.
      link to Verify;
    - HTTP 202: the page does not ask the API again. It reads `anchoredAt`
      from the chain through the public node every few seconds, for two
-     minutes at most, and completes the receipt with the time it reads;
+     minutes at most, and completes the receipt with the time it reads, in
+     the form the API gives it: `2026-12-02T11:36:12Z`, without
+     milliseconds;
    - the receipt it downloads is the response without `status` and
      `already_anchored`, with `document_id` set to the name of the file, in
-     the browser. It is saved as `<file name>.receipt.json`;
+     the browser. It is saved as `<file name>.receipt.json`. Before giving
+     it, the page verifies it with its own rules against the digest it
+     sent: the version, the digest, the proof, the registry. If it does not
+     pass, that is an error, and there is nothing to download;
    - HTTP 429, 403, 400, 5xx and a network that does not answer each get a
-     sentence that says what to do.
+     sentence that says what to do. Since PR 1 the API answers in English,
+     with sentences written for whoever calls: when a response has a
+     `detail`, the page shows that. It has sentences of its own only when
+     there is none to show: the network, CORS, a timeout. The two HTTP 429,
+     for an address and for the ceiling of the day, differ only in their
+     `detail`: `Retry-After` cannot be read from another origin;
+   - the page never tries a request again on its own. Every request that
+     passes Turnstile counts against the ceiling of the day, and a token is
+     good for one request.
    - The networks still come from `GET /api/v1/demo/chains`, called when the
      page loads: it also wakes the API before the visitor chooses a file.
      With one network the page shows no selector.
@@ -208,13 +241,17 @@ token.
   opens directly, and the headers `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: strict-origin-when-cross-origin` and `X-Frame-Options:
   DENY`.
-- Environment: `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITEKEY`, as today.
-  Without a site key the demo is disabled and says so; the rest of the site
-  works.
+- Environment: `VITE_API_BASE_URL` and `VITE_TURNSTILE_SITEKEY`. Without
+  `VITE_API_BASE_URL` the app calls `http://localhost:7071` in development
+  only: in a production build the demo is disabled and says so, as it is
+  without a site key. The rest of the site works.
 - The README of the folder is still Vite's template: replace it with what
   the app is and how to run, test and build it.
 - A workflow `web.yml`: on a push that touches `src/Ancorhash.Web`,
-  `docs/examples` or the workflow, `npm ci`, lint, tests and build.
+  `docs/examples`, `tools` or the workflow, `npm ci`, lint, tests and build.
+  It checks that `python3` is there, for the differential test. The version
+  of Node is in one place, `engines` in `package.json`, and the workflow
+  reads it from there.
 - Remove what is left of the old product: the checkout, the service fee, the
   extraction, the selector of paid networks, the Italian text.
 - The pages work with the keyboard alone, the drop areas are buttons with a
@@ -316,6 +353,14 @@ The guide of PR 3 has the commands. In this order:
   contract at the address, no record, a time that differs from the receipt's,
   a receipt without time that finds its record.
 - The receipts in `docs/examples` verify against their outputs, offline.
+- The client of the demo, with `fetch` and the clock replaced: what a
+  request carries, the receipt to download, a receipt that does not pass
+  the checks of the page, each error with its sentence, no second attempt,
+  and the wait after an HTTP 202.
+- A differential test: the same receipts, good and altered, go through the
+  library and through `tools/verify_receipt.py` without `--rpc`, and the
+  verdict must be the same. Skipped when `python3` is not on the PATH; the
+  workflow checks that it is there.
 - Lint and build pass, and the build has no trace of the old product.
 
 **PR 3**

@@ -34,7 +34,7 @@ holds an output and its receipt can check it later without trusting Ancorhash.
 - Format: `dotnet format Ancorhash.slnx`
 - Contracts: `cd src/Ancorhash.Contracts && forge build && forge test`
   (`forge fmt --check` must pass too, as in CI)
-- Web: `cd src/Ancorhash.Web && npm ci && npm run build && npm run lint`
+- Web: `cd src/Ancorhash.Web && npm ci && npm run lint && npm test && npm run build`
 
 ## Hard rules
 
