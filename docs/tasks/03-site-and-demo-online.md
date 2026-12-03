@@ -147,8 +147,9 @@ token.
   `https://ethereum-sepolia-rpc.publicnode.com`. It must answer a request
   from another origin: on 3 December 2026, with curl, it answered the
   preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Headers:
-  content-type`) and a `POST` with `Origin`. If it stops, choose a public
-  endpoint that does and say which in the pull request.
+  content-type`) and a `POST` with `Origin`, and the library read a record
+  through it from a page in Chrome. If it stops, choose a public endpoint
+  that does and say which in the pull request.
 - The client of the demo: `GET /api/v1/demo/chains`, `POST
   /api/v1/demo/notarize`, the receipt to download and the wait after an
   HTTP 202, as the page `/` describes them below. `fetch` and the clock are
