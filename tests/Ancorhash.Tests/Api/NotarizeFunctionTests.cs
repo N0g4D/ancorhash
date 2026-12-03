@@ -335,11 +335,12 @@ public sealed class NotarizeFunctionTests
     }
 
     [Fact]
-    public async Task WhenTheClientGoesAway_TheCancellationIsNotTurnedIntoAnError()
+    public async Task WhenTheClientGoesAwayDuringTheAnchoring_TheCancellationIsNotTurnedIntoAnError()
     {
+        // Il token è ancora vivo mentre la Function legge la richiesta: si spegne quando
+        // il relayer sta già lavorando, come durante l'attesa di una receipt.
         using var gone = new CancellationTokenSource();
-        await gone.CancelAsync();
-        _relayer.Failure = new OperationCanceledException(gone.Token);
+        _relayer.OnAnchor = gone.Cancel;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => FunctionHttp.PostStreamAsync(
             _function.RunAsync,
@@ -349,6 +350,26 @@ public sealed class NotarizeFunctionTests
             "application/json",
             TestApiKeys.Header));
 
+        Assert.Single(_relayer.Calls);
+        Assert.DoesNotContain("Error:", _logs.Text);
+    }
+
+    [Fact]
+    public async Task WhenTheClientIsAlreadyGone_TheCancellationIsNotTurnedIntoAnError()
+    {
+        // Qui la cancellazione arriva già alla lettura del body: al relayer non si arriva.
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => FunctionHttp.PostStreamAsync(
+            _function.RunAsync,
+            new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Single("a.pdf", AncorhashHex))),
+            contentLength: null,
+            gone.Token,
+            "application/json",
+            TestApiKeys.Header));
+
+        Assert.Empty(_relayer.Calls);
         Assert.DoesNotContain("Error:", _logs.Text);
     }
 

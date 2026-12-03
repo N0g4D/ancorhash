@@ -27,6 +27,12 @@ internal sealed class FakeRegistryRelayer : IBlockchainRelayer
     /// <summary>Se valorizzata, ogni chiamata la lancia (errori del nodo, revert…).</summary>
     public Exception? Failure { get; set; }
 
+    /// <summary>
+    /// Se valorizzata, parte all'inizio di ogni ancoraggio: per far succedere
+    /// qualcosa mentre la richiesta è in corso, come il client che se ne va.
+    /// </summary>
+    public Action? OnAnchor { get; set; }
+
     public int TransactionCount { get; private set; }
 
     public List<IReadOnlyList<Digest>> Calls { get; } = [];
@@ -45,6 +51,9 @@ internal sealed class FakeRegistryRelayer : IBlockchainRelayer
         CancellationToken cancellationToken = default)
     {
         Calls.Add(digests);
+        OnAnchor?.Invoke();
+        // Come il relayer vero, che passa il token alle attese e agli invii.
+        cancellationToken.ThrowIfCancellationRequested();
         if (Failure is not null)
         {
             throw Failure;

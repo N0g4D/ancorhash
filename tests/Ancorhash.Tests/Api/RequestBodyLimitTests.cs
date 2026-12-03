@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Ancorhash.Api.Functions;
 using Ancorhash.Core.Services;
@@ -121,8 +122,29 @@ public sealed class RequestBodyLimitTests
         var (status, _) = await PostAsync(endpoint, body, withContentLength: false);
 
         Assert.Equal(StatusCodes.Status413PayloadTooLarge, status);
-        // Letto il primo byte oltre il limite, più quello che stava nello stesso blocco di lettura.
-        Assert.InRange(body.Position, limit + 1, limit * 2);
+        // Letto il primo byte oltre il limite e poco altro: quanto, dipende dal blocco
+        // di lettura di chi legge. Di otto volte il limite, ben meno della metà.
+        Assert.InRange(body.Position, limit + 1, limit * 4);
+    }
+
+    [Theory]
+    [MemberData(nameof(EachEndpoint))]
+    public async Task TheLimitHolds_AlsoForABodyInAnotherCharset_WhichIsReadAnotherWay(Endpoint endpoint)
+    {
+        // Un body UTF-8 si legge da Request.BodyReader; uno in un altro charset da
+        // Request.Body, attraverso una transcodifica. Il limite è sui byte che
+        // arrivano, per entrambe le strade.
+        const string Utf16Json = "application/json; charset=utf-16";
+        var limit = LimitOf(endpoint);
+        var atTheLimit = BodyOf(endpoint, limit, Encoding.Unicode);
+        var overTheLimit = BodyOf(endpoint, limit + 2, Encoding.Unicode);
+
+        var (accepted, _) = await PostAsync(endpoint, atTheLimit, withContentLength: false, contentType: Utf16Json);
+        var (refused, _) = await PostAsync(endpoint, overTheLimit, withContentLength: false, contentType: Utf16Json);
+
+        Assert.Equal(StatusCodes.Status200OK, accepted);
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, refused);
+        Assert.Single(_relayer.Calls);
     }
 
     [Theory]
@@ -168,7 +190,10 @@ public sealed class RequestBodyLimitTests
     /// Un body JSON valido per l'endpoint, portato alla lunghezza voluta con spazi in
     /// coda: per JSON non contano, per il limite sì.
     /// </summary>
-    private static MemoryStream BodyOf(Endpoint endpoint, int length)
+    /// <param name="endpoint">L'endpoint a cui va il body.</param>
+    /// <param name="length">La lunghezza del body, in byte.</param>
+    /// <param name="encoding">La codifica del body; senza, UTF-8.</param>
+    private static MemoryStream BodyOf(Endpoint endpoint, int length, Encoding? encoding = null)
     {
         object payload = endpoint switch
         {
@@ -187,14 +212,21 @@ public sealed class RequestBodyLimitTests
             },
         };
 
-        var body = new byte[length];
-        body.AsSpan().Fill((byte)' ');
-        JsonSerializer.SerializeToUtf8Bytes(payload).CopyTo(body, 0);
+        encoding ??= Encoding.UTF8;
+        var json = JsonSerializer.Serialize(payload);
+        var space = encoding.GetByteCount(" ");
+        var padding = (length - encoding.GetByteCount(json)) / space;
+        var body = encoding.GetBytes(json + new string(' ', padding));
+        Assert.Equal(length, body.Length);
         return new MemoryStream(body);
     }
 
     private Task<FunctionResponse> PostAsync(
-        Endpoint endpoint, MemoryStream body, bool withContentLength, bool withApiKey = true) =>
+        Endpoint endpoint,
+        MemoryStream body,
+        bool withContentLength,
+        bool withApiKey = true,
+        string contentType = "application/json") =>
         FunctionHttp.PostStreamAsync(
             endpoint switch
             {
@@ -205,6 +237,6 @@ public sealed class RequestBodyLimitTests
             body,
             withContentLength ? body.Length : null,
             TestContext.Current.CancellationToken,
-            "application/json",
+            contentType,
             withApiKey && endpoint != Endpoint.DemoNotarize ? [TestApiKeys.Header] : []);
 }
