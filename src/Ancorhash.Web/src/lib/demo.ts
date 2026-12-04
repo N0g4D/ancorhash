@@ -183,6 +183,8 @@ export type DemoOutcome =
  * checks it against the digest it sent with its own rules, the ones of the
  * Verify page: the version, the digest, the proof and the registry. A receipt
  * that does not pass is a {@link DemoError}, and there is nothing to download.
+ * So is a receipt for another network than the one of the request: the page
+ * cannot read an answer to something it did not ask.
  */
 export async function notarizeDemo(
   apiBaseUrl: string,
@@ -226,6 +228,10 @@ export async function notarizeDemo(
       response.status,
     )
   }
+
+  // The page asked for a record on one network: a receipt for another one,
+  // however good, is not the answer to its request.
+  if (fields.chain_id !== request.chainId) throw unreadable()
 
   // What no check of the verifier reads must still have the form the API gives it.
   const { anchored_at: time, anchored_at_unix: seconds, tx_hash: transaction, explorer_url: link } = fields

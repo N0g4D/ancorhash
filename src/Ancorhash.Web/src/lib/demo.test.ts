@@ -329,6 +329,25 @@ describe('notarizeDemo, on an answer it cannot read', () => {
     )
     expect(api.calls).toHaveLength(1)
   })
+
+  // The receipt is a good one, of a record that is there: but the page asked
+  // for a record on one network, and this is not the answer to its request.
+  it.each([
+    ['a record', () => json(answer())],
+    ['a transaction that is still pending', () => json(pendingAnswer(), 202)],
+  ])('says so when the answer is %s on another network than the one it asked for', async (_, response) => {
+    const api = fakeFetch(response())
+    const onAnotherNetwork = { ...request, chainId: 17000 }
+
+    const failure = await failureOf(notarizeDemo(API, onAnotherNetwork, api))
+
+    expect(failure.kind).toBe('unreadable')
+    expect(failure.message).toBe(
+      'The Ancorhash API answered with something this page cannot read, so there is no receipt to download. ' +
+        'Try again: a file that is already recorded is not recorded twice.',
+    )
+    expect(api.calls).toHaveLength(1)
+  })
 })
 
 describe('notarizeDemo, on an error', () => {
