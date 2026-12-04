@@ -1,1 +1,14 @@
 @import "tailwindcss";
+
+@layer base {
+  /* One theme, light: the controls of the browser do not turn dark on their own. */
+  :root {
+    color-scheme: light;
+  }
+
+  /* Where the keyboard is, always in sight: a black line, set off from what it surrounds. */
+  :focus-visible {
+    outline: 2px solid black;
+    outline-offset: 2px;
+  }
+}
