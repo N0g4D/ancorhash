@@ -129,3 +129,49 @@ export function fakeClock(start = 0) {
     },
   }
 }
+
+/**
+ * One fetch for a whole page, which talks to more than one server: each call
+ * goes to the fake whose address its URL starts with. A call to any other
+ * address fails as a network does, and stays in `calls` for the test to see.
+ */
+export function fakeNetwork(servers: Record<string, { fetch: typeof fetch }>): FakeFetch {
+  const calls: FakeCall[] = []
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const call = { url: String(input), init }
+    calls.push(call)
+    const address = Object.keys(servers).find((server) => call.url.startsWith(server))
+    if (address === undefined) {
+      throw new Error(`the test expects no call to ${call.url}`)
+    }
+    const { fetch: server } = servers[address]
+    return server(input, init)
+  }
+  return { fetch, calls }
+}
+
+/** A server of files: a URL it knows answers with the bytes of its file, any other with HTTP 404. */
+export function fakeFiles(files: Record<string, Uint8Array<ArrayBuffer>>): FakeFetch {
+  const calls: FakeCall[] = []
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const call = { url: String(input), init }
+    calls.push(call)
+    const bytes = files[call.url]
+    return bytes === undefined ? new Response('Not Found', { status: 404 }) : new Response(bytes)
+  }
+  return { fetch, calls }
+}
+
+/** The answer of a node to a JSON-RPC call, as a response. */
+export function rpc(result: string | null): Response {
+  return json({ jsonrpc: '2.0', id: 1, result })
+}
+
+/** A promise that the test settles when it chooses to. */
+export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
