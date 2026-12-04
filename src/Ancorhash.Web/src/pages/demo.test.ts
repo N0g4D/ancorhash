@@ -23,7 +23,7 @@ import { MAX_FILE_BYTES, sha256 } from '../lib/hash.ts'
 import { toHex } from '../lib/hex.ts'
 import { checkReceipt, decodeReceipt } from '../lib/receipt.ts'
 import type { Receipt } from '../lib/receipt.ts'
-import { createDemoPage, receiptFile, receiptToDownload, recordView, waitingSentence } from './demo.ts'
+import { createDemoPage, receiptFile, receiptToDownload, recordView, waitingSentence, whatIsMissing } from './demo.ts'
 import type { DemoPage, DemoState, DemoStep } from './demo.ts'
 
 const API = 'https://api.example'
@@ -86,7 +86,7 @@ function demoWith(options: { api: Answer[]; node?: FakeFetch; clock?: Clock }) {
 /** The home page is open, a file is chosen and Turnstile gave its token: one click from a request. */
 async function readyToRecord(page: DemoPage, file = csv()): Promise<void> {
   await page.open()
-  await page.chooseFile(file)
+  await page.choose([file])
   page.tokenIssued('a-turnstile-token')
 }
 
@@ -141,11 +141,10 @@ describe('the demo, in a build without its settings', () => {
     const network = fakeFetch()
     const page = createDemoPage({ config: { enabled: false, reason }, fetch: network.fetch, clock: fakeClock() })
 
-    await page.chooseFile(csv())
+    await page.choose([csv()])
     page.tokenIssued('a-turnstile-token')
     await page.record()
     await page.readAgain()
-    page.startOver()
 
     expect(page.getState()).toEqual({ status: 'off', reason })
     expect(network.calls).toHaveLength(0)
@@ -234,7 +233,7 @@ describe('the demo, when the home page opens', () => {
     const { page, api } = demoWith({ api: [() => waking.promise, json(answer())] })
 
     const opening = page.open()
-    await page.chooseFile(csv())
+    await page.choose([csv()])
     page.tokenIssued('a-turnstile-token')
     await page.record()
 
@@ -254,7 +253,7 @@ describe('the demo, when the home page opens', () => {
     const { page } = demoWith({ api: [() => waking.promise] })
 
     const opening = page.open()
-    const choosing = page.chooseFile(csv())
+    const choosing = page.choose([csv()])
     waking.resolve(json({ status: 'error', detail: 'Try again later.' }, 503))
     await Promise.all([opening, choosing])
     page.tokenIssued('a-turnstile-token')
@@ -270,7 +269,7 @@ describe('the demo, on a file', () => {
     const seen = stepsOf(page)
     const file = csv()
 
-    await page.chooseFile(file)
+    await page.choose([file])
 
     expect(seen).toEqual(['hashing', 'ready'])
     const step = stepOf(page, 'ready')
@@ -285,7 +284,7 @@ describe('the demo, on a file', () => {
     const large = { name: 'backup.tar', size: MAX_FILE_BYTES + 1, arrayBuffer: () => Promise.reject(new Error('read')) } as File
     const { page } = demoWith({ api: [json(chains)] })
 
-    await page.chooseFile(large)
+    await page.choose([large])
 
     expect(on(page).step).toEqual({
       step: 'choose',
@@ -299,7 +298,7 @@ describe('the demo, on a file', () => {
     const folder = { name: 'a folder', size: 0, arrayBuffer: () => Promise.reject(new Error('NotFoundError')) } as File
     const { page } = demoWith({ api: [json(chains)] })
 
-    await page.chooseFile(folder)
+    await page.choose([folder])
 
     expect(on(page).step).toEqual({ step: 'choose', refusal: 'This file could not be read.' })
   })
@@ -307,18 +306,37 @@ describe('the demo, on a file', () => {
   it('keeps the file that was chosen last when two are hashed at once', async () => {
     const { page } = demoWith({ api: [json(chains)] })
 
-    await Promise.all([page.chooseFile(new File(['the first one'], 'first.txt')), page.chooseFile(csv())])
+    await Promise.all([page.choose([new File(['the first one'], 'first.txt')]), page.choose([csv()])])
 
     expect(stepOf(page, 'ready').file.name).toBe('reconciliation.csv')
     expect(toHex(stepOf(page, 'ready').digest)).toBe(DIGEST)
   })
 
+  it('takes none of several files dropped together: the demo records one at a time', async () => {
+    const { page } = demoWith({ api: [json(chains)] })
+    await page.choose([csv()])
+
+    await page.choose([csv('first.csv'), csv('second.csv')])
+
+    expect(on(page).step).toEqual({ step: 'choose', refusal: 'The demo records one file at a time: choose one.' })
+  })
+
+  it('stays as it is when nothing was dropped', async () => {
+    const { page } = demoWith({ api: [json(chains)] })
+    await page.choose([csv()])
+    const before = page.getState()
+
+    await page.choose([])
+
+    expect(page.getState()).toBe(before)
+  })
+
   it('forgets a refusal when the next file is taken', async () => {
     const folder = { name: 'a folder', size: 0, arrayBuffer: () => Promise.reject(new Error('NotFoundError')) } as File
     const { page } = demoWith({ api: [json(chains)] })
-    await page.chooseFile(folder)
+    await page.choose([folder])
 
-    await page.chooseFile(csv())
+    await page.choose([csv()])
 
     expect(on(page).step.step).toBe('ready')
   })
@@ -348,7 +366,7 @@ describe('the demo, on the anti-bot check', () => {
   it('sends nothing without a token', async () => {
     const { page, api } = demoWith({ api: [json(chains), json(answer())] })
     await page.open()
-    await page.chooseFile(csv())
+    await page.choose([csv()])
 
     await page.record()
     page.antiBotFailed()
@@ -462,24 +480,12 @@ describe('the demo, on a request', () => {
     await readyToRecord(page)
 
     const recording = page.record()
-    await page.chooseFile(new File(['another file'], 'another.txt'))
-    page.startOver()
+    await page.choose([new File(['another file'], 'another.txt')])
     expect(stepOf(page, 'sending').file.name).toBe('reconciliation.csv')
     slow.resolve(json(answer()))
     await recording
 
     expect(stepOf(page, 'recorded').file.name).toBe('reconciliation.csv')
-  })
-
-  it('starts over with no file when the visitor wants to record another one', async () => {
-    const { page } = demoWith({ api: [json(chains), json(answer())] })
-    await readyToRecord(page)
-    await page.record()
-
-    page.startOver()
-
-    expect(on(page).step).toEqual({ step: 'choose', refusal: null })
-    expect(on(page).network).toEqual(sepolia)
   })
 
   it('is as it was when the home page opens again', async () => {
@@ -577,7 +583,7 @@ describe('the demo, on a request that gives no record', () => {
     await readyToRecord(page)
     await page.record()
 
-    await page.chooseFile(new File(['another file'], 'another.txt'))
+    await page.choose([new File(['another file'], 'another.txt')])
 
     expect(stepOf(page, 'ready').failure).toBeNull()
   })
@@ -734,28 +740,14 @@ describe('the demo, after an HTTP 202', () => {
 
     const recording = page.record()
     await vi.waitFor(() => expect(node.calls).toHaveLength(2))
-    await page.chooseFile(new File(['another file'], 'another.txt'))
+    const seen = stepsOf(page)
+    await page.choose([new File(['another file'], 'another.txt')])
     await recording
 
+    // Nothing of the wait that was given up shows on the page, not even for a moment.
+    expect(seen).toEqual(['hashing', 'ready'])
     expect(stepOf(page, 'ready').file.name).toBe('another.txt')
     expect(node.calls).toHaveLength(2)
-  })
-
-  it('gives the wait up when the visitor starts over', async () => {
-    const node = fakeNode({ eth_chainId: [SEPOLIA], eth_call: [NOT_YET] })
-    const { page } = demoWith({
-      api: [json(chains), json(pendingAnswer(), 202)],
-      node,
-      clock: clockThatNeverWakes(),
-    })
-    await readyToRecord(page)
-
-    const recording = page.record()
-    await vi.waitFor(() => expect(node.calls).toHaveLength(2))
-    page.startOver()
-    await recording
-
-    expect(on(page).step).toEqual({ step: 'choose', refusal: null })
   })
 
   it('does not read again when there is nothing overdue', async () => {
@@ -861,5 +853,61 @@ describe('what the page says while a request is on its way', () => {
     expect(waitingSentence({ ...sepolia, chainId: 17000, name: 'Another test network' })).toBe(
       'Recording on Another test network.',
     )
+  })
+})
+
+describe('what the page says under its button, when a click would send nothing yet', () => {
+  it('is that the file is being hashed', async () => {
+    const { page } = demoWith({ api: [json(chains)] })
+    await page.open()
+    const said: (string | null)[] = []
+    page.subscribe(() => said.push(whatIsMissing(on(page))))
+
+    await page.choose([csv()])
+
+    expect(said[0]).toBe('Computing the SHA-256 of the file.')
+  })
+
+  it('is that the API is still asked for its networks: it may be waking up', async () => {
+    const waking = deferred<Response>()
+    const { page } = demoWith({ api: [() => waking.promise] })
+    void page.open()
+    await page.choose([csv()])
+    page.tokenIssued('a-turnstile-token')
+
+    expect(whatIsMissing(on(page))).toBe(
+      'Waiting for the Ancorhash API, which may be waking up: its first answer can take a few seconds.',
+    )
+  })
+
+  it('is that the anti-bot check is not over, or could not run', async () => {
+    const { page } = demoWith({ api: [json(chains)] })
+    await page.open()
+    await page.choose([csv()])
+
+    expect(whatIsMissing(on(page))).toBe('Waiting for the anti-bot check.')
+
+    page.antiBotFailed()
+
+    expect(whatIsMissing(on(page))).toBe(
+      'The anti-bot check could not run. If your browser blocks challenges.cloudflare.com, ' +
+        'allow it for this page and reload.',
+    )
+  })
+
+  it('is nothing when a click records, and nothing when there is no file to record', async () => {
+    const { page } = demoWith({ api: [json(chains), json(answer())] })
+    await page.open()
+
+    expect(whatIsMissing(on(page))).toBeNull()
+
+    await page.choose([csv()])
+    page.tokenIssued('a-turnstile-token')
+
+    expect(whatIsMissing(on(page))).toBeNull()
+
+    await page.record()
+
+    expect(whatIsMissing(on(page))).toBeNull()
   })
 })

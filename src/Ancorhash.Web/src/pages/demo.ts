@@ -53,22 +53,25 @@ export type DemoStep =
 /** Cloudflare Turnstile, as the page sees it. A token is good for one request. */
 export type AntiBot = { status: 'waiting' } | { status: 'passed'; token: string } | { status: 'failed' }
 
+/** The demo, while there is one. */
+export interface DemoOn {
+  status: 'on'
+  /** The site key of the Turnstile widget. */
+  siteKey: string
+  /** The networks the demo records on, as the site knows them. Null while the API is asked. */
+  networks: readonly Deployment[] | null
+  /** The one a request goes to. */
+  network: Deployment | null
+  antiBot: AntiBot
+  /** How many requests were made: the page gives each one a Turnstile widget of its own. */
+  attempt: number
+  step: DemoStep
+}
+
 export type DemoState =
   /** There is no demo, and `reason` is the sentence the page shows in its place. */
   | { status: 'off'; reason: string }
-  | {
-      status: 'on'
-      /** The site key of the Turnstile widget. */
-      siteKey: string
-      /** The networks the demo records on, as the site knows them. Null while the API is asked. */
-      networks: readonly Deployment[] | null
-      /** The one a request goes to. */
-      network: Deployment | null
-      antiBot: AntiBot
-      /** How many requests were made: the page gives each one a Turnstile widget of its own. */
-      attempt: number
-      step: DemoStep
-    }
+  | DemoOn
 
 export interface DemoDeps {
   /** What the build was given for the demo. */
@@ -84,8 +87,12 @@ export interface DemoDeps {
 export interface DemoPage extends Store<DemoState> {
   /** The home page opened: asks the API which networks the demo uses. Once, however many times the page opens. */
   open(): Promise<void>
-  /** Hashes a file in the browser. Not while a request is on its way. */
-  chooseFile(file: File): Promise<void>
+  /**
+   * The files the visitor chose, or dropped: one, which is hashed in the
+   * browser. The demo records one file at a time, so several are refused.
+   * Not while a request is on its way.
+   */
+  choose(files: readonly File[]): Promise<void>
   chooseNetwork(chainId: number): void
   /** Turnstile gave a token. */
   tokenIssued(token: string): void
@@ -97,12 +104,11 @@ export interface DemoPage extends Store<DemoState> {
   record(): Promise<void>
   /** After the two minutes: one more read of the chain, without calling the API. */
   readAgain(): Promise<void>
-  /** Back to no file. Not while a request is on its way. */
-  startOver(): void
 }
 
 const NO_NETWORK = 'The demo has no network to record on: the Ancorhash API lists none that this site knows.'
 const UNREADABLE_FILE = 'This file could not be read.'
+const ONE_AT_A_TIME = 'The demo records one file at a time: choose one.'
 
 export function createDemoPage(deps: DemoDeps): DemoPage {
   const { config } = deps
@@ -122,13 +128,12 @@ export function createDemoPage(deps: DemoDeps): DemoPage {
   const apiBaseUrl = config.enabled ? config.apiBaseUrl : ''
   const api = { fetch: deps.fetch }
 
-  type On = Extract<DemoState, { status: 'on' }>
   /** The demo, while it is on. */
-  const on = (): On | null => {
+  const on = (): DemoOn | null => {
     const state = store.getState()
     return state.status === 'on' ? state : null
   }
-  const update = (change: Partial<Omit<On, 'status'>>) => {
+  const update = (change: Partial<Omit<DemoOn, 'status'>>) => {
     const state = on()
     if (state !== null) store.set({ ...state, ...change })
   }
@@ -195,11 +200,16 @@ export function createDemoPage(deps: DemoDeps): DemoPage {
       return opening
     },
 
-    async chooseFile(file) {
+    async choose(files) {
       const state = on()
-      if (state === null || state.step.step === 'sending') return
+      if (state === null || state.step.step === 'sending' || files.length === 0) return
       const mine = ++choice
       giveUpWatching()
+      if (files.length > 1) {
+        update({ step: { step: 'choose', refusal: ONE_AT_A_TIME } })
+        return
+      }
+      const [file] = files
       update({ step: { step: 'hashing', file } })
       let step: DemoStep
       try {
@@ -262,14 +272,6 @@ export function createDemoPage(deps: DemoDeps): DemoPage {
       update({ step: { ...state.step, reading: true } })
       await watch({ file, digest }, receipt, clockOfOneRead())
     },
-
-    startOver() {
-      const state = on()
-      if (state === null || state.step.step === 'sending') return
-      choice++
-      giveUpWatching()
-      update({ step: { step: 'choose', refusal: null } })
-    },
   }
 }
 
@@ -296,6 +298,29 @@ function sentenceOf(error: unknown): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Why a click on the button would send nothing yet, for the page to say
+ * under it. Null when a click records, and when there is no file to record.
+ */
+export function whatIsMissing(state: DemoOn): string | null {
+  if (state.step.step === 'hashing') return 'Computing the SHA-256 of the file.'
+  if (state.step.step !== 'ready') return null
+  if (state.network === null) {
+    return 'Waiting for the Ancorhash API, which may be waking up: its first answer can take a few seconds.'
+  }
+  switch (state.antiBot.status) {
+    case 'waiting':
+      return 'Waiting for the anti-bot check.'
+    case 'failed':
+      return (
+        'The anti-bot check could not run. If your browser blocks challenges.cloudflare.com, ' +
+        'allow it for this page and reload.'
+      )
+    case 'passed':
+      return null
+  }
 }
 
 /**

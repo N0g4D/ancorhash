@@ -88,6 +88,36 @@ export interface Verification {
   proved: Proved | null
 }
 
+/** What the four checks come to: the one thing the page says of them. */
+export type Verdict =
+  | { kind: 'proved'; proved: Proved }
+  /** `check` is the number of the check that stopped the others, from 1. */
+  | { kind: 'failed'; check: 1 | 2 | 3 | 4; reason: string }
+  /** The receipt cannot be read at all. */
+  | { kind: 'unreadable'; reason: string }
+  /** The first three passed, and the node gave nothing to go on for the fourth. */
+  | { kind: 'unchecked'; reason: string }
+  /** The node is being asked. */
+  | { kind: 'checking' }
+
+export function verdictOf(verification: Verification): Verdict {
+  if (verification.unreadable !== null) return { kind: 'unreadable', reason: verification.unreadable }
+  if (verification.proved !== null) return { kind: 'proved', proved: verification.proved }
+  for (const [index, check] of verification.checks.entries()) {
+    if (check.status === 'failed') return { kind: 'failed', check: (index + 1) as 1 | 2 | 3 | 4, reason: check.reason }
+    if (check.status === 'unknown') return { kind: 'unchecked', reason: check.reason }
+  }
+  return { kind: 'checking' }
+}
+
+/**
+ * Whether the page has an output and no receipt for it: then, and only then,
+ * the visitor can start the search for a record of the file alone.
+ */
+export function fileIsAlone(state: VerifyState): state is VerifyState & { output: Extract<Output, { status: 'ready' }> } {
+  return state.output?.status === 'ready' && state.receipt === null
+}
+
 /** A record of the file alone: the root of a run of one, under an address the page knows. */
 export interface FoundRecord {
   deployment: Deployment
@@ -343,8 +373,9 @@ export function createVerifyPage(deps: VerifyDeps): VerifyPage {
     checkAgain: verify,
 
     async search() {
-      const { output, receipt, nodes } = store.getState()
-      if (output?.status !== 'ready' || receipt !== null) return
+      const state = store.getState()
+      if (!fileIsAlone(state)) return
+      const { output, nodes } = state
       const signal = askAnew()
       const node = { fetch: deps.fetch, signal }
       update({ search: { status: 'running' } })

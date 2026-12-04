@@ -22,7 +22,7 @@ import { MAX_FILE_BYTES } from '../lib/hash.ts'
 import { toHex } from '../lib/hex.ts'
 import { MAX_RECEIPT_BYTES } from './files.ts'
 import type { Store } from './store.ts'
-import { createVerifyPage } from './verify.ts'
+import { createVerifyPage, fileIsAlone, verdictOf } from './verify.ts'
 import type { CheckOutcome, VerifyState } from './verify.ts'
 
 const NODE = 'https://ethereum-sepolia-rpc.publicnode.com'
@@ -634,6 +634,28 @@ describe('the Verify page, with the file alone', () => {
   /** SHA-256(0x00 || digest): what the registry holds for an output recorded on its own. */
   const ROOT_OF_ONE = ROOT_OF_OUTPUT
 
+  it('is the case of an output that is hashed, with no file given as its receipt', async () => {
+    const page = pageWith(nodeWithTheRecord())
+    expect(fileIsAlone(page.getState())).toBe(false)
+
+    await page.give('output', [outputFile()])
+    expect(fileIsAlone(page.getState())).toBe(true)
+
+    // A file that was not taken as a receipt is still in its place: the page shows why, not a search.
+    await page.give('receipt', [{ name: 'large.json', size: MAX_RECEIPT_BYTES + 1 } as File])
+    expect(page.getState().receipt).toMatchObject({ status: 'refused' })
+    expect(fileIsAlone(page.getState())).toBe(false)
+
+    page.remove('receipt')
+    expect(fileIsAlone(page.getState())).toBe(true)
+
+    await page.give('receipt', [receiptFile()])
+    expect(fileIsAlone(page.getState())).toBe(false)
+
+    page.remove('output')
+    expect(fileIsAlone(page.getState())).toBe(false)
+  })
+
   it('does not look for a record on its own: the search starts when the visitor asks', async () => {
     const node = fakeFetch()
     const page = pageWith(node)
@@ -858,5 +880,66 @@ describe('the sample of the Verify page', () => {
     await page.loadExample()
 
     expect(seen.receiver).toBeUndefined()
+  })
+})
+
+describe('what the four checks come to', () => {
+  async function verdictOn(node: FakeFetch, file: File, itsReceipt: File) {
+    const page = pageWith(node)
+    await page.load(file, itsReceipt)
+    return verdictOf(page.getState().verification!)
+  }
+
+  it('is what was proved, when all four passed', async () => {
+    expect(await verdictOn(nodeWithTheRecord(), outputFile(), receiptFile())).toEqual({
+      kind: 'proved',
+      proved: {
+        time: RECORDED_AT,
+        deployment: sepolia,
+        anchorer: RELAYER,
+        anchorerName: 'the relayer of the Ancorhash demo',
+        receiptHasTime: true,
+      },
+    })
+  })
+
+  it('is the check that failed, by its number, and why', async () => {
+    expect(await verdictOn(fakeFetch(), new File([output, '\n'], 'reconciliation.csv'), receiptFile())).toEqual({
+      kind: 'failed',
+      check: 1,
+      reason: 'the file does not match the digest in the receipt',
+    })
+    expect(await verdictOn(fakeFetch(), outputFile(), receiptFile({ root: RUN_OF_THREE.root }))).toEqual({
+      kind: 'failed',
+      check: 2,
+      reason: 'the proof does not lead to the root in the receipt',
+    })
+    expect(await verdictOn(fakeFetch(), outputFile(), receiptFile({ chain_id: 1 }))).toMatchObject({ kind: 'failed', check: 3 })
+    expect(
+      await verdictOn(fakeNode({ eth_chainId: [SEPOLIA], eth_call: [uint256(0)] }), outputFile(), receiptFile()),
+    ).toEqual({ kind: 'failed', check: 4, reason: 'the registry has no record of it under this anchorer' })
+  })
+
+  it('is that the receipt cannot be read, when none of the four was made', async () => {
+    expect(await verdictOn(fakeFetch(), outputFile(), receiptFile({ version: 2 }))).toEqual({
+      kind: 'unreadable',
+      reason: 'this page reads receipts of version 1, not 2',
+    })
+  })
+
+  it('is that the record could not be checked, when the node gave nothing to go on', async () => {
+    expect(await verdictOn(fakeFetch(networkFailure()), outputFile(), receiptFile())).toEqual({
+      kind: 'unchecked',
+      reason: 'the node did not answer eth_chainId: Failed to fetch',
+    })
+  })
+
+  it('is not there yet while the node is asked', async () => {
+    const page = pageWith(fakeFetch(rpc(SEPOLIA), neverAnswered))
+
+    void page.load(outputFile(), receiptFile())
+    await vi.waitFor(() => expect(page.getState().verification).not.toBeNull())
+
+    expect(verdictOf(page.getState().verification!)).toEqual({ kind: 'checking' })
   })
 })
