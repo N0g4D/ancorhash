@@ -62,8 +62,10 @@ holds an output and its receipt can check it later without trusting Ancorhash.
 
 ## Conventions
 
-- C# comments in Italian, as in the existing code. Solidity NatSpec and public
-  docs in English, because auditors and block explorers read them.
+- C# comments in Italian, as in the existing code. In the web app
+  (`src/Ancorhash.Web`) comments are in English, as in
+  `tools/verify_receipt.py`. Solidity NatSpec and public docs in English,
+  because auditors and block explorers read them.
 - Commit messages in English, Conventional Commits: `feat(contracts): …`,
   `fix: …`, `chore: …`.
 - Contract changes come with tests (unit, fuzz, and invariant where it fits).

@@ -59,8 +59,10 @@ anyone verify a receipt in the browser, without Ancorhash.
     provider key (`Blockchain--Networks--11155111--RpcUrl`). The vault holds
     nothing else: the app reads every secret in it.
 11. **The site sets no cookies of its own and has no analytics.** Its only
-    third parties are Cloudflare Turnstile, on the demo, and the public node,
-    on the Verify page.
+    third parties are Cloudflare Turnstile, on the demo once a file is
+    chosen, and the public node: on the Verify page, and on the demo while it
+    waits for a record. The typeface is the one of the system, and no script
+    or font comes from another site.
 
 ## Work, in four pull requests
 
@@ -106,13 +108,21 @@ after the checks on the deployed app.
 
 Rewrite `src/Ancorhash.Web`. Keep React, TypeScript, Vite, Tailwind and the
 Turnstile component. Add no library for Ethereum and no router: Web Crypto,
-`fetch`, and a switch on the path are enough.
+`fetch`, and a switch on the path are enough. The switch reads the path of
+the address, and a link between the two pages moves through the History API.
+A path that is neither `/` nor `/verify` shows a "not found" page with links
+to the two.
 
-**Look.** As the current app: white, near-black text, Tailwind's neutral
-greys, the system typeface, and monospace for hashes and addresses. No
-gradients, no illustrations, no icon library, no animation beyond the
-spinner. It should read like documentation, not like a landing page for a
-token.
+What the two pages hold and do, the states of the demo and of a
+verification, is in functions without React, with unit tests: the components
+only show it.
+
+**Look.** Black on white, minimal and with high contrast, as the app was
+before: Tailwind's neutral greys, the system typeface, and monospace for
+hashes and addresses, which break at the end of a line and never widen the
+page. One theme, light. No gradients, no illustrations, no icon library, no
+animation beyond the spinner. It must read well on a phone too. It should
+read like documentation, not like a landing page for a token.
 
 **Library, in `src/lib`, with unit tests (Vitest)**
 
@@ -163,26 +173,33 @@ token.
 4. The demo:
    - a file is chosen or dropped; the page shows its name, its size and its
      SHA-256, computed in the browser;
-   - Turnstile, then one button. The request to `/api/v1/demo/notarize`
-     carries the digest, the chain id of Sepolia, the token and
-     `document_id: "demo"`;
+   - Turnstile, then one button. The widget is on the page only once a file
+     is chosen, and each request has a widget of its own: a token is good
+     for one request. The request to `/api/v1/demo/notarize` carries the
+     digest, the chain id of Sepolia, the token and `document_id: "demo"`;
    - while it waits, the page says that a block on Sepolia takes about 12
      seconds;
    - HTTP 200: the time of the record in UTC and in local time, whether the
      file was already recorded, the address it is under, a link to the
      transaction when there is one, a button that downloads the receipt and a
-     link to Verify;
+     link to Verify. That link carries the file and its receipt with it, in
+     memory: the Verify page opens with both loaded and makes its checks.
+     Going back, the demo is as it was;
    - HTTP 202: the page does not ask the API again. It reads `anchoredAt`
      from the chain through the public node every few seconds, for two
      minutes at most, and completes the receipt with the time it reads, in
      the form the API gives it: `2026-12-02T11:36:12Z`, without
-     milliseconds;
+     milliseconds. When the two minutes pass without a record, the page
+     offers no receipt without a time: it shows the link to the transaction
+     and a button that reads the chain again, without calling the API;
    - the receipt it downloads is the response without `status` and
      `already_anchored`, with `document_id` set to the name of the file, in
-     the browser. It is saved as `<file name>.receipt.json`. Before giving
-     it, the page verifies it with its own rules against the digest it
-     sent: the version, the digest, the proof, the registry. If it does not
-     pass, that is an error, and there is nothing to download;
+     the browser. It is saved as `<file name>.receipt.json`, as a detached
+     signature is `file.pdf.sig`: the receipts of `summary.json` and
+     `summary.csv` then have different names. Before giving it, the page
+     verifies it with its own rules against the digest it sent: the version,
+     the digest, the proof, the registry. If it does not pass, that is an
+     error, and there is nothing to download;
    - HTTP 429, 403, 400, 5xx and a network that does not answer each get a
      sentence that says what to do. Since PR 1 the API answers in English,
      with sentences written for whoever calls: when a response has a
@@ -194,8 +211,8 @@ token.
      passes Turnstile counts against the ceiling of the day, and a token is
      good for one request.
    - The networks still come from `GET /api/v1/demo/chains`, called when the
-     page loads: it also wakes the API before the visitor chooses a file.
-     With one network the page shows no selector.
+     page `/` opens, and from nowhere else: it also wakes the API before the
+     visitor chooses a file. With one network the page shows no selector.
 5. What a record proves, and what it does not: the text of the appendix.
 6. Built for the Microsoft stack, the state of the project, and how to reach
    the author: the text of the appendix.
@@ -204,9 +221,14 @@ token.
 **Page `/verify`**
 
 - Two inputs, by choosing or dropping: the output and its receipt. Dropping
-  both at once works, and the receipt is the `.json`.
+  both at once works: the receipt is the file whose name ends in
+  `.receipt.json`; if neither ends so, the only `.json`; otherwise the page
+  asks which of the two is the receipt. In `docs/examples`, `summary.json`
+  is an output. A receipt over 1 MB is not read.
 - The node the page will call is on the page before any call, with a way to
   replace it.
+- The page never calls the Ancorhash API, not even for the list of the
+  networks.
 - With both, four checks, shown one under the other with their outcome:
   1. the file matches the digest of the receipt;
   2. the proof leads to the root of the receipt;
@@ -214,7 +236,10 @@ token.
   4. that registry holds a record of the root under the receipt's anchorer,
      at the receipt's time.
   The first check that fails stops the others and says why, in the words of
-  the script where it has them.
+  the script where it has them. The page tells "could not check" from "the
+  check failed": when the node does not answer, or what it answers cannot be
+  read, nothing was learnt about the record. The fourth check has a button
+  to repeat it: a node may not answer, or be a block behind.
 - When all four pass, the page says what was proved and no more: this file
   existed, in this exact form, no later than the time of the record, in UTC.
   Then the address the record is under, with its name when the page knows it
@@ -222,13 +247,15 @@ token.
   address it is. Then the network, saying that it is a test network when it
   is.
 - With the file alone, the page looks for a record of the file on its own: the
-  root of a run of one, under each known anchorer. It says when and under
-  whom it was recorded, or that it found no record of the file alone and that
-  an output of a larger run needs its receipt.
+  root of a run of one, under each known anchorer. The search starts from a
+  button, not by itself. It says when and under whom it was recorded, or
+  that it found no record of the file alone and that an output of a larger
+  run needs its receipt.
 - A link loads the sample output and its receipt of `docs/examples`. The
   build takes them from there: they are not copied by hand into the web app.
-  On Vercel this needs the project setting that includes files outside the
-  root directory in the build step.
+  The page gets them as bytes (`?url` and `fetch`), not as text: a digest is
+  of the bytes. On Vercel this needs the project setting that includes
+  files outside the root directory in the build step.
 - A link to `tools/verify_receipt.py` and one to `docs/receipts.md`, for
   those who want to check without this page.
 
@@ -236,7 +263,10 @@ token.
 
 - `index.html`: `lang="en"`, title, description, Open Graph tags, and the
   favicon at `/favicon.svg` (today it points to `/public/favicon.svg`, which
-  does not exist in a build).
+  does not exist in a build). The Open Graph tags include an image: a PNG of
+  1200×630, black on white, with the title, made once and saved in
+  `public/`, with no new dependency in the project. `og:url` is
+  `https://ancorhash.io/`.
 - `vercel.json` in `src/Ancorhash.Web`: the rewrite to `/index.html` that
   Vercel documents for single-page apps built with Vite, so that `/verify`
   opens directly, and the headers `X-Content-Type-Options: nosniff`,
@@ -257,6 +287,12 @@ token.
   extraction, the selector of paid networks, the Italian text.
 - The pages work with the keyboard alone, the drop areas are buttons with a
   label, and an outcome is announced to a screen reader when it arrives.
+- Nothing that comes from the API or from a receipt becomes a link or HTML:
+  it is text. The links to the explorer are made by the site, with
+  `transactionUrl` and `addressUrl`.
+- No request goes to a third party beyond the ones of the privacy note: the
+  typeface is the one of the system, and there is no script or font from
+  another site.
 
 ### PR 3: infrastructure and how to deploy
 
@@ -362,6 +398,12 @@ The guide of PR 3 has the commands. In this order:
   library and through `tools/verify_receipt.py` without `--rpc`, and the
   verdict must be the same. Skipped when `python3` is not on the PATH; the
   workflow checks that it is there.
+- The states of the two pages, without React and without a DOM. The demo:
+  no call before the page `/` opens, a token spent on one request, each
+  answer of the API, the wait after an HTTP 202 and what the page offers
+  when the two minutes pass. The Verify page: each outcome of the four
+  checks, a node that gives nothing to go on, the check repeated, the search
+  with the file alone, two files handed over together, a receipt over 1 MB.
 - Lint and build pass, and the build has no trace of the old product.
 
 **PR 3**
@@ -467,13 +509,17 @@ outputs someone else has to trust, write to me. Links: LinkedIn
 
 **Privacy**
 
-This site sets no cookies of its own and has no analytics. The demo sends
-the SHA-256 of your file to the Ancorhash API on Azure, which logs your IP
-address to limit abuse. Cloudflare Turnstile checks that the request comes
-from a person, under Cloudflare's privacy policy. The Verify page talks only
-to the blockchain node shown on it. Records on a public chain are permanent:
-a fingerprint cannot be turned back into the file, but anyone who has the
-same file can find its record.
+This site sets no cookies of its own and has no analytics. It is served by
+Vercel, and its home page asks the Ancorhash API on Azure which networks the
+demo uses: both see your IP address, as any server does. The demo sends the
+SHA-256 of your file to the API, which logs your IP address to limit abuse.
+Cloudflare Turnstile checks that the request comes from a person, under
+Cloudflare's privacy policy, and is loaded only when you choose a file. The
+Verify page talks only to the blockchain node shown on it. While it waits
+for a record, the demo reads the chain through the public node. A node sees
+your IP address and the record you ask for. Records on a public chain are
+permanent: a fingerprint cannot be turned back into the file, but anyone who
+has the same file can find its record.
 
 ## Appendix: checks after the deployment
 
