@@ -119,12 +119,10 @@ export function Demo({ demo, verify }: { demo: DemoPage; verify: VerifyPage }) {
         </div>
       )}
 
-      <div ref={outcome} tabIndex={-1} className="space-y-4">
-        {sending && network !== null && (
-          <p role="status" className="leading-relaxed">
-            {waitingSentence(network)}
-          </p>
-        )}
+      {/* What comes of a request is said here. The region is on the page before
+          its words are, so that a screen reader says them when they arrive. */}
+      <div ref={outcome} tabIndex={-1} aria-live="polite" className="space-y-4">
+        {sending && network !== null && <p className="leading-relaxed">{waitingSentence(network)}</p>}
         {step.step === 'waiting' && <Waiting step={step} />}
         {step.step === 'overdue' && <Overdue step={step} onReadAgain={() => void demo.readAgain()} />}
         {step.step === 'recorded' && <Recorded step={step} verify={verify} />}
@@ -171,7 +169,7 @@ function Waiting({ step }: { step: Extract<DemoStep, { step: 'waiting' }> }) {
   const { network, transaction } = recordView(step.receipt)
   return (
     <>
-      <p role="status" className="flex items-start gap-3 leading-relaxed">
+      <p className="flex items-start gap-3 leading-relaxed">
         <Spinner className="mt-1.5 h-4 w-4" />
         <span>
           The transaction was sent, and its record is not on the chain yet. This page reads {network.name} through
@@ -195,9 +193,7 @@ function Overdue({ step, onReadAgain }: { step: Extract<DemoStep, { step: 'overd
   const { network, transaction } = recordView(step.receipt)
   return (
     <div className={NOTE}>
-      <p role="status" className="font-bold">
-        {step.reading ? `Reading ${network.name}.` : 'No record yet.'}
-      </p>
+      <p className="font-bold">{step.reading ? `Reading ${network.name}.` : 'No record yet.'}</p>
       <p className="mt-2 leading-relaxed">
         {step.nodeError === null
           ? `The transaction was sent, and ${network.name} has no record of this file yet.`
@@ -231,9 +227,7 @@ function Recorded({ step, verify }: { step: Extract<DemoStep, { step: 'recorded'
   const receipt = receiptToDownload(step)
   return (
     <div className="rounded-md border-2 border-neutral-950 p-5">
-      <p role="status" className="text-lg font-bold">
-        {step.alreadyAnchored ? 'Already recorded.' : 'Recorded.'}
-      </p>
+      <p className="text-lg font-bold">{step.alreadyAnchored ? 'Already recorded.' : 'Recorded.'}</p>
       <p className="mt-2 leading-relaxed">
         {step.alreadyAnchored
           ? `This file was recorded before, on ${network.name}. The record keeps its first time, and no new transaction was sent.`
