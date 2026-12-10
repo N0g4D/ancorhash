@@ -1,0 +1,48 @@
+name: web
+
+on:
+  push:
+    paths:
+      - "src/Ancorhash.Web/**"
+      # The sample outputs and receipts that the tests verify.
+      - "docs/examples/**"
+      # The receipt verifier: a test runs the same receipts through it and
+      # through the library of the web app, and the verdicts must be the same.
+      - "tools/**"
+      - ".github/workflows/web.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Ancorhash.Web
+    steps:
+      - uses: actions/checkout@v7
+
+      # The version of Node is in one place: "engines" in package.json.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: src/Ancorhash.Web/package.json
+          cache: npm
+          cache-dependency-path: src/Ancorhash.Web/package-lock.json
+
+      # Without python3 on the PATH the test that runs tools/verify_receipt.py
+      # would be skipped, not failed: fail here instead.
+      - name: Check Python
+        run: python3 --version
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build

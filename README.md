@@ -182,7 +182,7 @@ Apache License 2.0: see [LICENSE](LICENSE).
 ## Local development setup
 
 ### Prerequisites
-- Node.js 20+
+- Node.js, in the version that `engines` gives in [`src/Ancorhash.Web/package.json`](src/Ancorhash.Web/package.json)
 - .NET 10 SDK
 - Azure Functions Core Tools (`func`)
 
