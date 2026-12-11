@@ -1,0 +1,34 @@
+name: infra
+
+on:
+  push:
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bicep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The runner has the Azure CLI, which fetches Bicep the first time it
+      # needs it. Fetching it here leaves the build below with nothing to
+      # print but what it finds in the template. Neither step signs in to
+      # Azure: compiling a template calls nobody.
+      - name: Install Bicep
+        run: az bicep install
+
+      # A warning leaves the exit code at 0, and the template must compile
+      # with none: az writes each one as "file(line,column) : Warning rule: ...".
+      - name: Build the template
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null 2> build.log || { cat build.log; exit 1; }
+          cat build.log
+          if grep -q -E '\) : (Warning|Error) ' build.log; then
+            echo "::error::infra/main.bicep compiles with warnings"
+            exit 1
+          fi
