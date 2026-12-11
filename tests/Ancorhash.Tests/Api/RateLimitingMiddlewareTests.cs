@@ -2,10 +2,13 @@ using System.Net;
 using System.Text.Json;
 using Ancorhash.Api.Http;
 using Ancorhash.Api.Middleware;
+using Ancorhash.Infrastructure.Configuration;
 using Ancorhash.Tests.Fakes;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 
 namespace Ancorhash.Tests.Api;
 
@@ -26,6 +29,8 @@ public sealed class RateLimitingMiddlewareTests
     public RateLimitingMiddlewareTests() => _middleware = new RateLimitingMiddleware(
         new FixedWindowRateLimiter(_counters, TimeProvider.System),
         TestClientIp.Resolver(),
+        Options.Create(new DemoOptions()),
+        Options.Create(new ForwardedHeadersOptions()),
         _logs.For<RateLimitingMiddleware>());
 
     [Fact]
@@ -47,7 +52,8 @@ public sealed class RateLimitingMiddlewareTests
         Assert.Equal(5, _functionRuns);
         // Nel log l'indirizzo vero del client, non quello che ha scritto lui.
         Assert.Contains("per IP 203.0.113.7 ", _logs.Text);
-        Assert.DoesNotContain("9.9.9.9", _logs.Text);
+        // La diagnostica temporanea riporta X-Forwarded-For per intero: qui conta la riga del limite.
+        Assert.DoesNotContain("9.9.9.9", Assert.Single(_logs.Entries, entry => entry.Contains("Rate limit superato")));
     }
 
     [Fact]

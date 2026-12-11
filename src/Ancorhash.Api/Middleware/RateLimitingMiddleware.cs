@@ -1,10 +1,13 @@
 using Ancorhash.Api.Contracts;
 using Ancorhash.Api.Functions;
 using Ancorhash.Api.Http;
+using Ancorhash.Infrastructure.Configuration;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Middleware;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Ancorhash.Api.Middleware;
 
@@ -23,6 +26,8 @@ namespace Ancorhash.Api.Middleware;
 public sealed class RateLimitingMiddleware(
     FixedWindowRateLimiter rateLimiter,
     ClientIpResolver clientIpResolver,
+    IOptions<DemoOptions> demoOptions,
+    IOptions<ForwardedHeadersOptions> forwardedHeadersOptions,
     ILogger<RateLimitingMiddleware> logger) : IFunctionsWorkerMiddleware
 {
     private const int MaxRequestsPerWindow = 5;
@@ -40,6 +45,8 @@ public sealed class RateLimitingMiddleware(
             await next(context);
             return;
         }
+
+        LogClientAddressDiagnostics(context, httpContext);
 
         var client = clientIpResolver.Resolve(httpContext);
         if (!rateLimiter.TryAcquire($"demo-ip:{client.Partition}", MaxRequestsPerWindow, Window, out var retryAfter))
@@ -60,5 +67,56 @@ public sealed class RateLimitingMiddleware(
         }
 
         await next(context);
+    }
+
+    /// <summary>
+    /// DIAGNOSTICA TEMPORANEA del branch diag/client-address, che non va unito a main:
+    /// due righe per ogni richiesta a cui il limite si applica, con ciò che il worker e
+    /// l'host sanno di chi chiama. Dei valori delle intestazioni decide
+    /// <see cref="ClientAddressDiagnostics"/>. Non cambia la risposta e non fa fallire
+    /// la richiesta: se una delle due righe non riesce, al suo posto ce n'è una che dice
+    /// quale e con che tipo di eccezione.
+    /// </summary>
+    private void LogClientAddressDiagnostics(FunctionContext context, HttpContext httpContext)
+    {
+        try
+        {
+            logger.LogWarning(
+                "DIAG client-address worker {Details}",
+                ClientAddressDiagnostics.DescribeWorker(
+                    httpContext,
+                    clientIpResolver.Resolve(httpContext),
+                    demoOptions.Value.TrustedProxyCount,
+                    forwardedHeadersOptions.Value));
+        }
+        catch (Exception exception)
+        {
+            LogDiagnosticsFailure("worker", exception);
+        }
+
+        try
+        {
+            logger.LogWarning(
+                "DIAG client-address host {Details}",
+                ClientAddressDiagnostics.DescribeHost(context.BindingContext.BindingData));
+        }
+        catch (Exception exception)
+        {
+            LogDiagnosticsFailure("host", exception);
+        }
+    }
+
+    private void LogDiagnosticsFailure(string line, Exception exception)
+    {
+        try
+        {
+            // Solo il tipo: il messaggio di un'eccezione può riportare ciò che ha letto.
+            logger.LogWarning(
+                "DIAG client-address failed {Line} {ExceptionType}", line, exception.GetType().FullName);
+        }
+        catch (Exception)
+        {
+            // Nemmeno un log che non riesce deve far fallire la richiesta.
+        }
     }
 }
