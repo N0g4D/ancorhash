@@ -301,36 +301,55 @@ read like documentation, not like a landing page for a token.
   - a storage account with shared keys disabled, and the container for
     deployments;
   - a Log Analytics workspace with a daily cap (parameter, 0.5 GB by
-    default) and Application Insights on it;
+    default) and Application Insights on it. Application Insights keeps
+    local authentication on, unlike Microsoft's sample: the connection
+    string in the app settings is then all that the host and the worker
+    need, and the code does not change;
   - the user-assigned identity and its role assignments (decision 10). Look
     the role ids up with `az role definition list`, do not write them from
     memory;
   - the plan (`FC1`) and the Function App: runtime `dotnet-isolated` 10.0,
     2,048 MB, `maximumInstanceCount` 1, HTTPS only, and CORS for the origins
-    of the site, a parameter;
+    of the site, a parameter that is a list;
   - the app settings that are not secrets: the storage and Application
     Insights connections, `AZURE_CLIENT_ID`, `KeyVault__Uri`,
     `Blockchain__RegistryAddress`, the two `Blockchain__Relayer__*`, and for
     Sepolia `Name`, `NativeCoinId`, `IsTestnet` and `ExplorerUrl`.
   It does not set `FUNCTIONS_WORKER_RUNTIME`, which this plan refuses as an
   app setting, nor `AZURE_FUNCTIONS_ENVIRONMENT`, nor anything that holds a
-  secret. The vault and the key are `existing` resources, by name.
-  Parameters have no default that is specific to one subscription; outputs
-  give the host name of the app and the principal id of the identity.
-- `infra/README.md`, the guide to deploy in one's own tenant, in the order a
-  person follows it:
+  secret. The vault and the key are `existing` resources, by name: the vault
+  is in the resource group of the deployment, and uses the Azure RBAC
+  permission model, not access policies. Parameters have no default that is
+  specific to one subscription; outputs give the host name of the app and
+  the principal id of the identity.
+- `infra/README.md`, the guide to deploy in one's own tenant, in the order of
+  "By hand" below, which is the order a person follows:
   1. what must exist first: the vault with the relayer key (the README of
-     the repository says how), the three secrets of decision 10 and how to
-     set them without showing their value (`az keyvault secret set` prints
-     the value unless its output is turned off), and the role a person needs
-     to write secrets;
-  2. `az deployment group what-if`, then `create`;
-  3. publishing the code with Azure Functions Core Tools, and with the Azure
+     the repository says how), in the resource group of the deployment and
+     with the RBAC model, and how to check the two; the roles a person
+     needs, to assign the roles of the template and to write secrets;
+  2. Cloudflare: the Turnstile widget;
+  3. the API key;
+  4. the three secrets of decision 10, set without showing their value: the
+     commands read a value without writing it in the command line or in the
+     history of the shell, and turn the output of `az` off, since
+     `az keyvault secret set` prints the value otherwise;
+  5. `az deployment group what-if`, then `create`;
+  6. publishing the code with Azure Functions Core Tools, and with the Azure
      CLI as the alternative;
-  4. the checks of the appendix;
-  5. what it costs when idle and under abuse, and how to set a budget alert;
-  6. what to do when it does not start, with the known problem of .NET 10 on
-     this plan (see the references).
+  7. Vercel: for its settings the guide points to the README of the web app,
+     and does not repeat them. Preview deployments have other origins, so
+     the demo does not work there, and the guide says so;
+  8. the checks of the appendix;
+  9. what it costs when idle and under abuse, and how to set a budget alert.
+     The relayer's balance is the real ceiling of what an abuse of the demo
+     can spend: the guide says to keep little test ETH there, and how to
+     read the balance;
+  10. what the template does not do, with what turning local authentication
+      off in Application Insights would take: the role for the identity, and
+      the credential in the exporter;
+  11. what to do when it does not start, with the known problem of .NET 10 on
+      this plan (see the references).
 - A workflow `infra.yml` that compiles the template with `az bicep build` on
   a push that touches `infra`.
 - Do not create or change anything in Azure. `az bicep build` and, with an
@@ -552,8 +571,10 @@ come from here, not from memory.
 - OpenTelemetry in Azure Functions:
   `https://learn.microsoft.com/azure/azure-functions/opentelemetry-howto`
 - A problem at startup with .NET 10 on this plan, seen on apps moved from
-  .NET 8, with the workarounds people found (a new app, a self-contained
-  publish):
+  .NET 8: the platform kept them on an image without the .NET 10 runtime.
+  Microsoft finished rolling out the fix in August 2026 and closed the
+  issue. Until then the way out was to change any app setting; a
+  self-contained publish is not needed:
   `https://github.com/Azure/azure-functions-dotnet-worker/issues/3351`
 - Single-page apps built with Vite on Vercel:
   `https://vercel.com/docs/frameworks/frontend/vite`

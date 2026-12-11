@@ -163,6 +163,7 @@ Automate as the first client.
 | `src/Ancorhash.Core`, `Infrastructure`, `Api` | The API: .NET 10, Azure Functions (isolated worker), Nethereum |
 | `src/Ancorhash.Web` | The demo web app: React, TypeScript, Vite |
 | `tests/Ancorhash.Tests` | Unit tests, and integration tests against anvil |
+| `infra` | The Bicep template of the API on Azure, and the guide to deploy it |
 | `tools/verify_receipt.py` | A receipt verifier that needs only Python |
 | `docs/receipts.md` | The format of a receipt, and how to verify one |
 | `docs/examples` | Sample outputs and their receipts, to try the verifier: a single output and a run of three |

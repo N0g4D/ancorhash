@@ -17,6 +17,10 @@ holds an output and its receipt can check it later without trusting Ancorhash.
 - `src/Ancorhash.Api/`: Azure Functions (.NET 10, isolated worker), HTTP
   endpoints only.
 - `src/Ancorhash.Web/`: React, TypeScript, Vite front end.
+- `infra/`: `main.bicep`, what the API needs in Azure apart from the Key Vault
+  and the relayer key, and the guide to deploy it. Never deploy it: the only
+  commands to run against it are `az bicep build` and, with an `az login`
+  that works, `az deployment group what-if`.
 - `docs/tasks/`: planned work, one file per task. Implement a task only when
   asked to.
 - `docs/receipts.md`: the format of a receipt, why every record is a root, and
@@ -35,6 +39,8 @@ holds an output and its receipt can check it later without trusting Ancorhash.
 - Contracts: `cd src/Ancorhash.Contracts && forge build && forge test`
   (`forge fmt --check` must pass too, as in CI)
 - Web: `cd src/Ancorhash.Web && npm ci && npm run lint && npm test && npm run build`
+- Infrastructure: `az bicep build --file infra/main.bicep --stdout > /dev/null`
+  (no warnings, as in CI)
 
 ## Hard rules
 
