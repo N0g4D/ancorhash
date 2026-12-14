@@ -64,8 +64,8 @@ public static class DependencyInjection
             ServiceDescriptor.Singleton<IValidateOptions<ApiKeyOptions>, ApiKeyOptionsValidator>());
         services.AddSingleton<IApiKeyValidator, Sha256ApiKeyValidator>();
 
-        // Demo pubblica: quanti proxy ci sono davanti all'app, per l'indirizzo del client,
-        // e il tetto di richieste per tutta la giornata.
+        // Demo pubblica: l'intestazione con l'indirizzo di chi chiama, se la piattaforma ne
+        // scrive una, e il tetto di richieste per tutta la giornata.
         services.AddOptions<DemoOptions>()
             .Bind(configuration.GetSection(DemoOptions.SectionName))
             .ValidateDataAnnotations()

@@ -102,16 +102,18 @@ public sealed class DemoNotarizeFunctionTests
     }
 
     [Fact]
-    public async Task TurnstileAndTheLog_GetTheFullAddressOfTheClient_FromTheTrustedEndOfForwardedFor()
+    public async Task TurnstileAndTheLog_GetTheFullAddressOfTheClient_FromTheHeaderOfThePlatform()
     {
-        // Il primo valore lo scrive chi chiama; l'ultimo lo aggiunge il proxy, con la porta.
-        var forwardedFor = ("X-Forwarded-For", "9.9.9.9, [2001:db8:1:2:aaaa:bbbb:cccc:dddd]:51234");
+        // La piattaforma scrive l'indirizzo con la porta; X-Forwarded-For la scrive chi chiama.
+        var function = CreateFunction(clientAddressHeader: TestClientIp.PlatformHeader);
+        var platform = (TestClientIp.PlatformHeader, "[2001:db8:1:2:aaaa:bbbb:cccc:dddd]:51234");
+        var madeUp = ("X-Forwarded-For", "9.9.9.9");
         var forged = new { document_id = "a.pdf", document_hash = AncorhashHex, chain_id = Sepolia, turnstile_token = "forged" };
 
-        await FunctionHttp.PostJsonAsync(_function.RunAsync, Payload(AncorhashHex, Sepolia), forwardedFor);
-        await FunctionHttp.PostJsonAsync(_function.RunAsync, forged, forwardedFor);
-        // Senza header e senza un indirizzo della connessione, come qui nei test: nessun IP.
-        await FunctionHttp.PostJsonAsync(_function.RunAsync, forged);
+        await FunctionHttp.PostJsonAsync(function.RunAsync, Payload(AncorhashHex, Sepolia), platform, madeUp);
+        await FunctionHttp.PostJsonAsync(function.RunAsync, forged, platform, madeUp);
+        // Senza l'intestazione e senza un indirizzo della connessione, come qui nei test: nessun IP.
+        await FunctionHttp.PostJsonAsync(function.RunAsync, forged, madeUp);
 
         // L'indirizzo completo, non il /64 su cui si conta il limite.
         Assert.Equal(
@@ -120,6 +122,19 @@ public sealed class DemoNotarizeFunctionTests
         Assert.Contains("per IP 2001:db8:1:2:aaaa:bbbb:cccc:dddd", _logs.Text);
         Assert.Contains("per IP unknown", _logs.Text);
         Assert.DoesNotContain("9.9.9.9", _logs.Text);
+    }
+
+    [Fact]
+    public async Task WithoutAConfiguredHeader_TurnstileNeverGetsAnAddressThatTheCallerWrote()
+    {
+        await FunctionHttp.PostJsonAsync(
+            _function.RunAsync,
+            Payload(AncorhashHex, Sepolia),
+            (TestClientIp.PlatformHeader, "203.0.113.7:51234"),
+            ("X-Forwarded-For", "9.9.9.9"));
+
+        // Vale la connessione, che qui nei test non ha un indirizzo.
+        Assert.Null(Assert.Single(_turnstile.RemoteIps));
     }
 
     [Fact]
@@ -270,13 +285,13 @@ public sealed class DemoNotarizeFunctionTests
     public async Task TheDailyCeiling_IsOneForAllTheAddresses()
     {
         // Il limite per IP ferma un indirizzo; questo ferma molti indirizzi insieme.
-        var function = CreateFunction(maxRequestsPerDay: 3);
+        var function = CreateFunction(maxRequestsPerDay: 3, clientAddressHeader: TestClientIp.PlatformHeader);
         var statuses = new List<int>();
 
         for (var client = 1; client <= 5; client++)
         {
             var (status, _) = await FunctionHttp.PostJsonAsync(
-                function.RunAsync, Payload(Digest(client), Sepolia), ("X-Forwarded-For", $"203.0.113.{client}"));
+                function.RunAsync, Payload(Digest(client), Sepolia), (TestClientIp.PlatformHeader, $"203.0.113.{client}"));
             statuses.Add(status);
         }
 
@@ -348,7 +363,9 @@ public sealed class DemoNotarizeFunctionTests
 
     /// <param name="maxRequestsPerDay">Il tetto giornaliero della demo; senza, quello predefinito.</param>
     /// <param name="clock">L'orologio dei contatori; senza, quello di sistema.</param>
-    private DemoNotarizeFunction CreateFunction(int? maxRequestsPerDay = null, ManualTimeProvider? clock = null)
+    /// <param name="clientAddressHeader">Demo:ClientAddressHeader; senza, nessuna intestazione.</param>
+    private DemoNotarizeFunction CreateFunction(
+        int? maxRequestsPerDay = null, ManualTimeProvider? clock = null, string? clientAddressHeader = null)
     {
         var options = Options.Create(new BlockchainOptions
         {
@@ -368,7 +385,7 @@ public sealed class DemoNotarizeFunctionTests
         return new DemoNotarizeFunction(
             new NotarizationService(_relayer, NullLogger<NotarizationService>.Instance),
             _turnstile,
-            TestClientIp.Resolver(),
+            TestClientIp.Resolver(clientAddressHeader),
             TestDemo.RateLimiter(clock),
             options,
             TestDemo.Options(maxRequestsPerDay),

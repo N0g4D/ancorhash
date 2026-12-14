@@ -13,8 +13,9 @@ namespace Ancorhash.Api.Middleware;
 /// fissa: max 5 richieste al minuto). Difesa anti-draining del relayer: il limite
 /// scatta PRIMA che la function venga eseguita, quindi prima di qualsiasi
 /// chiamata a Cloudflare o al nodo RPC. L'indirizzo è quello che dà
-/// <see cref="ClientIpResolver"/>, dal fondo di X-Forwarded-For, e un IPv6 conta per
-/// il suo /64 (<see cref="ClientAddress.Partition"/>). Il tetto della demo per tutta
+/// <see cref="ClientIpResolver"/>: della connessione, o dell'intestazione che scrive
+/// la piattaforma (Demo:ClientAddressHeader). Un IPv6 conta per il suo /64
+/// (<see cref="ClientAddress.Partition"/>). Il tetto della demo per tutta
 /// la giornata, che vale per tutti gli indirizzi insieme, è nella sua function, dopo
 /// Turnstile (<see cref="DemoNotarizeFunction"/>). Gli endpoint delle integrazioni
 /// hanno invece un limite per chiave API, in <see cref="ApiKeyGate"/>;
@@ -41,7 +42,18 @@ public sealed class RateLimitingMiddleware(
             return;
         }
 
-        var client = clientIpResolver.Resolve(httpContext);
+        var client = clientIpResolver.Resolve(httpContext, out var headerGaveNoAddress);
+        if (headerGaveNoAddress)
+        {
+            // Se la piattaforma smette di scrivere l'intestazione, il limite torna a
+            // contare tutti insieme: questa riga serve ad accorgersene. Dell'intestazione
+            // il nome, che viene dalla configurazione, e mai il valore, che può essere
+            // qualunque cosa abbia scritto chi chiama.
+            logger.LogWarning(
+                "Demo:ClientAddressHeader: l'intestazione {ClientAddressHeader} manca o non è un indirizzo solo, quindi vale l'indirizzo della connessione, {ClientIp}",
+                clientIpResolver.HeaderName, client.ToString());
+        }
+
         if (!rateLimiter.TryAcquire($"demo-ip:{client.Partition}", MaxRequestsPerWindow, Window, out var retryAfter))
         {
             // Nel log l'indirizzo completo, non la partizione: serve a riconoscere il client.

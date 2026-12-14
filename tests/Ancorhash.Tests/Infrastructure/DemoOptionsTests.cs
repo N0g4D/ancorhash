@@ -7,57 +7,78 @@ namespace Ancorhash.Tests.Infrastructure;
 
 /// <summary>
 /// Le impostazioni della demo, validate all'avvio insieme al resto della
-/// configurazione: Demo:TrustedProxyCount, il numero di proxy davanti all'app, da 0 a
-/// 5 e 1 se manca; Demo:MaxRequestsPerDay, il tetto di richieste in 24 ore, da 1 a
-/// 100.000 e 500 se manca.
+/// configurazione: Demo:ClientAddressHeader, il nome dell'intestazione in cui la
+/// piattaforma scrive l'indirizzo di chi chiama, vuota se manca; Demo:MaxRequestsPerDay,
+/// il tetto di richieste in 24 ore, da 1 a 100.000 e 500 se manca.
 /// </summary>
 public sealed class DemoOptionsTests
 {
-    private const string TrustedProxyCount = "Demo:TrustedProxyCount";
+    private const string ClientAddressHeader = "Demo:ClientAddressHeader";
     private const string MaxRequestsPerDay = "Demo:MaxRequestsPerDay";
 
     [Theory]
-    [InlineData(null, 1)]
-    [InlineData("0", 0)]
-    [InlineData("1", 1)]
-    [InlineData("5", 5)]
-    public void TrustedProxyCount_FromZeroToFive_PassesStartup_AndIsOneWhenMissing(string? setting, int expected)
+    // Senza l'impostazione, o lasciata vuota, l'API non legge nessuna intestazione.
+    [InlineData(null, "")]
+    [InlineData("", "")]
+    [InlineData("CLIENT-IP", "CLIENT-IP")]
+    [InlineData("client-ip", "client-ip")]
+    [InlineData("X-Azure-ClientIP", "X-Azure-ClientIP")]
+    [InlineData("CLIENT_IP", "CLIENT_IP")]
+    // Ogni carattere che un nome di intestazione può avere.
+    [InlineData("!#$%&'*+-.^_`|~09AZaz", "!#$%&'*+-.^_`|~09AZaz")]
+    public void ClientAddressHeader_EmptyOrAHeaderName_PassesStartup_AndIsEmptyWhenMissing(
+        string? setting, string expected)
     {
-        using var provider = BuildProvider(TrustedProxyCount, setting);
+        using var provider = BuildProvider(ClientAddressHeader, setting);
 
         provider.GetRequiredService<IStartupValidator>().Validate();
 
-        Assert.Equal(expected, provider.GetRequiredService<IOptions<DemoOptions>>().Value.TrustedProxyCount);
+        Assert.Equal(expected, provider.GetRequiredService<IOptions<DemoOptions>>().Value.ClientAddressHeader);
     }
 
     [Theory]
-    [InlineData("-1")]
-    [InlineData("6")]
-    [InlineData("100")]
-    public void TrustedProxyCount_OutsideZeroToFive_FailsAtStartup_NamingTheSetting(string setting)
+    [InlineData("CLIENT IP")]
+    [InlineData(" CLIENT-IP")]
+    [InlineData("CLIENT-IP ")]
+    [InlineData("   ")]
+    [InlineData("CLIENT-IP:")]
+    // Un'intestazione sola: non una lista.
+    [InlineData("CLIENT-IP,X-Forwarded-For")]
+    [InlineData("CLIENT-IP, X-Forwarded-For")]
+    [InlineData("\"CLIENT-IP\"")]
+    [InlineData("(CLIENT-IP)")]
+    [InlineData("CLIENT-IP\n")]
+    [InlineData("Indirizzo-Più-Vero")]
+    public void ClientAddressHeader_ThatIsNotAHeaderName_FailsAtStartup_NamingTheSetting(string setting)
     {
-        using var provider = BuildProvider(TrustedProxyCount, setting);
+        using var provider = BuildProvider(ClientAddressHeader, setting);
 
         var ex = Assert.Throws<OptionsValidationException>(
             () => provider.GetRequiredService<IStartupValidator>().Validate());
 
         Assert.Equal(typeof(DemoOptions), ex.OptionsType);
-        Assert.Contains("Demo:TrustedProxyCount deve essere tra 0 e 5", Assert.Single(ex.Failures));
+        Assert.Contains(
+            "Demo:ClientAddressHeader deve essere vuota o il nome di un'intestazione HTTP, senza spazi, "
+            + "virgole né due punti: è l'intestazione in cui la piattaforma scrive l'indirizzo di chi chiama.",
+            Assert.Single(ex.Failures));
     }
 
     [Theory]
+    [InlineData("1")]
+    [InlineData("2")]
+    // Nemmeno un valore che prima fermava l'avvio.
     [InlineData("due")]
-    [InlineData("1.5")]
-    // Un'impostazione lasciata vuota non diventa 0, che spegnerebbe l'header.
     [InlineData("")]
-    public void TrustedProxyCount_ThatIsNotAWholeNumber_FailsAtStartup(string setting)
+    public void TrustedProxyCount_LeftInTheEnvironment_IsIgnored_AndDoesNotStopStartup(string leftover)
     {
-        using var provider = BuildProvider(TrustedProxyCount, setting);
+        // L'impostazione non esiste più: un'app che ce l'ha ancora deve partire lo stesso.
+        using var provider = BuildProvider("Demo:TrustedProxyCount", leftover);
 
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => provider.GetRequiredService<IStartupValidator>().Validate());
+        provider.GetRequiredService<IStartupValidator>().Validate();
 
-        Assert.Contains("Demo:TrustedProxyCount", ex.Message);
+        var options = provider.GetRequiredService<IOptions<DemoOptions>>().Value;
+        Assert.Equal(string.Empty, options.ClientAddressHeader);
+        Assert.Equal(500, options.MaxRequestsPerDay);
     }
 
     [Theory]
