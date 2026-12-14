@@ -6,6 +6,9 @@
 
 **Proof of what an automated process produced, and when.**
 
+Try it at [ancorhash.io](https://ancorhash.io): record the fingerprint of a
+file on a test network, and verify a receipt in your browser.
+
 Bots, RPA flows and AI agents produce documents, reports and decisions that
 someone may need to check months later. Ancorhash records a fingerprint of
 each output on a public blockchain when the output is produced. Anyone who
@@ -136,6 +139,11 @@ these examples: with `--anchorer` and that address, the check also fails for
 a record under any other address. [docs/receipts.md](docs/receipts.md)
 explains each line of the output.
 
+The page at [ancorhash.io/verify](https://ancorhash.io/verify) makes the same
+checks in the browser, on a file and its receipt that never leave it. It
+reads the chain through a public node, which you can replace with your own,
+and never calls the Ancorhash API.
+
 ## Built for the Microsoft stack
 
 Ancorhash is meant to run in the Azure tenant of the organisation that runs
@@ -148,9 +156,9 @@ Automate as the first client.
 - [x] Idempotent anchoring through the registry
 - [x] Relayer key in Azure Key Vault
 - [x] API keys for integrations, and a demo endpoint limited to test networks
-- [ ] The demo online at ancorhash.io
+- [x] The demo online at [ancorhash.io](https://ancorhash.io)
 - [x] Runs: many outputs in one record, with a receipt for each output
-- [ ] A page to verify a file and its receipt
+- [x] A page to verify a file and its receipt, at [ancorhash.io/verify](https://ancorhash.io/verify)
 - [ ] A Power Automate Desktop subflow
 - [ ] A Power Platform custom connector
 - [ ] Mainnet
@@ -479,7 +487,11 @@ The public demo has no API key, because a key in the web app's bundle would be p
 4. **A ceiling for the whole day:** `Demo__MaxRequestsPerDay` requests in 24 hours: 500 by default, from 1 to 100,000, and the API refuses to start with anything else. Every request that passes Turnstile counts, from any address and whatever its outcome, and the 24 hours start with the first of them. Over the ceiling the answer is HTTP 429 with `Retry-After`. The limit per IP stops one address: the ceiling protects the relayer's funds from many addresses at once. The counter is in memory like the others, so it starts again from zero when the instance is recycled.
 5. **Test networks only:** One output per request, and only on networks with `IsTestnet` true, where gas has no value (HTTP 400 otherwise).
 
-The IP address of the client comes from the `X-Forwarded-For` header, read from the right. Each proxy in front of the app appends the address of whoever connected to it, so only the last values can be trusted: the start of the header is whatever the caller sent. `Demo__TrustedProxyCount` is the number of those proxies: 1 by default, from 0 to 5, and the API refuses to start with anything else. The client's address is the value in that position counting from the right: the last one with one proxy, the one before it with two. When the header has fewer values, it is the first of them. When the header is missing, when that value is not an address, or when `Demo__TrustedProxyCount` is 0, it is the address of the connection. The header can be missing because the Functions runtime may consume it before the app sees it, and give the app the caller's address as the address of the connection: Azure Functions Core Tools does so locally, where a made-up `X-Forwarded-For` never reaches the API. The rate limit counts on this address, and Turnstile and the logs get it in full. After deploying, check it: the address in the log line of a 429 must be your own public address, even when the request carries a made-up X-Forwarded-For.
+The client's address is the address of the connection, unless the deployment says otherwise. By default the API trusts no header, because a caller can write any of them, and a new made-up address on every request would get around the limit per IP. `Demo__ClientAddressHeader` names the one header in which the platform in front of the API writes the caller's address, and which a caller cannot write. It is empty by default, and the API refuses to start with a value that is not the name of a header. When it is set, the client's address is the value of that header, but only if the request has the header once, with one value, and that value is an IP address, with or without a port. In every other case, a header that is missing, repeated, a list or not an address, it is the address of the connection and never another value, and the limit per IP logs a warning with the name of the header, at each of those requests: if the platform stopped writing it, the limit would count every caller together. The name is matched without regard to case, and it is that name alone: with `CLIENT-IP`, a header `CLIENT_IP` is not read.
+
+On Azure Functions Flex Consumption the setting is `CLIENT-IP`, and [`infra/main.bicep`](infra/main.bicep) sets it. On that plan a local component of the platform passes the requests on, so the address of the connection is `127.0.0.1` for every caller. The platform writes the caller's address and port in `CLIENT-IP`, in place of whatever the caller sent under that name. `X-Forwarded-For` is of no use there: the Functions host rewrites it with the address of whoever connected to the host, and the worker consumes it before the code of the API runs. `X-Client-IP`, `X-Real-IP`, `X-Azure-ClientIP`, `True-Client-IP` and `CLIENT_IP`, with an underscore, reach the API as the caller wrote them. All this was checked on 11 December 2026. Locally, with Azure Functions Core Tools, leave the setting empty: the address of the connection is the caller's, and nothing writes `CLIENT-IP` there, so a caller could.
+
+The rate limit counts on this address, and Turnstile and the logs get it in full. Nothing must sit in front of the API: behind a proxy, `CLIENT-IP` would be the address of the proxy. The setting would then have to name the header that the proxy writes, and the API would have to be reachable only through the proxy. After every deployment, check it: the address in the log line of a 429 must be your own public address, even when the request carries a made-up `CLIENT-IP` and a made-up `X-Forwarded-For`. [Check 4 of the guide](infra/README.md#7-the-checks) has the commands.
 
 `/api/v1/demo/chains` is open to anyone, with no Turnstile and no rate limit: it reads the configuration, calls neither the relayer nor a node, and returns only the ids and names of the test networks.
 

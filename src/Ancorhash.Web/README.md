@@ -217,9 +217,15 @@ curl -si https://ethereum-sepolia-rpc.publicnode.com \
 
 ## On Vercel
 
+- Vercel's GitHub app must have access to the repository before the project
+  can be connected to it.
 - The root directory of the project is `src/Ancorhash.Web`, with "Include
   files outside the root directory in the Build Step" on: the build reads
   the sample from `docs/examples`.
+- The domain is `ancorhash.io`, with `www.ancorhash.io` redirecting to it.
+  At the registrar that takes an A record for the domain and a CNAME record
+  for `www`, with the values that Vercel shows, once the parking records of
+  the registrar are removed.
 - [`vercel.json`](vercel.json) rewrites every path to `/index.html`, so that
   `/verify` opens directly, and sets `X-Content-Type-Options`,
   `Referrer-Policy` and `X-Frame-Options` on every response. A file that

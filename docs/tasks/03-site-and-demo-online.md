@@ -373,16 +373,67 @@ The guide of PR 3 has the commands. In this order:
 5. The checks of the appendix.
 6. A budget alert on the subscription.
 
+Done on 11 December 2026. The site is at `https://ancorhash.io`, and the API
+at `https://ancorhash-api.azurewebsites.net`, on Flex Consumption in North
+Europe. Of the six checks, 1, 2, 3, 5 and 6 passed: a file recorded from the
+site gave a receipt that passes `/verify` and the script. Check 4 did not:
+the log line of the 429 carried `127.0.0.1`, not the caller's address.
+
 ### PR 4: after the checks
 
-- If the check on the client's address confirms that the Functions host
-  gives the app the caller's address and consumes `X-Forwarded-For`, remove
-  `Demo:TrustedProxyCount`, its validation, the reading of the header, and
-  the paragraph of the README, which then says in two sentences where the
-  address comes from and that nothing must sit in front of the API. If the
-  check says otherwise, stop and report what the log shows.
+- **The caller's address.** The check did not confirm that the Functions
+  host gives the app the caller's address. A temporary diagnostic, on a
+  branch that was never merged, logged what the host and the worker see of a
+  request to `POST /api/v1/demo/notarize`. On Flex Consumption, on 11
+  December 2026, with version 4.1055.300 of the Functions host:
+  - `X-Forwarded-For` reaches the host with the caller's address and port
+    appended by the platform, after the made-up values. It does not reach
+    the worker: the host passes the request on with the header rewritten to
+    one value, the address of whoever connected to the host, which on this
+    plan is a local component of the platform. The Forwarded Headers
+    middleware of the worker consumes it, so the address of the connection
+    is `127.0.0.1`, with port 0;
+  - `CLIENT-IP` is written by the platform, with the caller's address and
+    port, and reaches the worker. It replaces what the caller sends under
+    that name: a made-up value, two lines, a list, or the name written
+    `Client-Ip`. In every case the worker got one line with one value, the
+    true one;
+  - `CLIENT_IP`, with an underscore, `X-Client-IP`, `X-Azure-ClientIP`,
+    `X-Azure-SocketIP`, `X-Real-IP`, `X-Forwarded-Client-Ip` and
+    `True-Client-IP` reach the worker as the caller wrote them.
+
+  So in the worker `X-Forwarded-For` never carries the caller,
+  `Demo:TrustedProxyCount` has nothing to count, and the one header that
+  holds is `CLIENT-IP`. The API then trusts no header, unless the deployment
+  tells it which one the platform writes:
+  - `Demo:TrustedProxyCount`, its validation and the reading of
+    `X-Forwarded-For` go away. A `Demo__TrustedProxyCount` left in the
+    environment does not stop the app from starting;
+  - a new setting, `Demo:ClientAddressHeader`, is the name of the header in
+    which the platform in front of the API writes the caller's address, and
+    which a caller cannot write. It is empty by default, and validated at
+    startup: empty, or the name of a header. Empty, the address is the one
+    of the connection, whatever the request carries. With a name, it is the
+    value of that header, but only if the header has one line with one
+    value, and that value is an IP address, with or without a port. In
+    every other case it is the address of the connection, never another
+    value. The name is matched without regard to case, and it is that name
+    alone;
+  - when the name is set and the header gives no address, the middleware of
+    the rate limit logs a warning, one for each request, with the name of
+    the header and never its value: it is how to notice that the platform
+    stopped writing it;
+  - `infra/main.bicep` sets `Demo__ClientAddressHeader` to `CLIENT-IP`;
+  - the README says where the address comes from now, and that nothing must
+    sit in front of the API (decision 2): behind a proxy, `CLIENT-IP` would
+    be the address of the proxy.
 - README: the address of the site at the top, the roadmap (the demo online,
   the page to verify), and "Verify it yourself" with a line for the page.
+- The guide: check 4 as in the appendix, with what the diagnostic showed;
+  the shell variable `API_HOST` in place of `HOST`, which in zsh is the name
+  of the machine; and what to do on a deployment that exists already. The
+  README of the web app: what connecting the project and the domain on
+  Vercel took.
 
 ## Tests
 
@@ -428,6 +479,22 @@ The guide of PR 3 has the commands. In this order:
 **PR 3**
 
 - `az bicep build infra/main.bicep` gives no errors and no warnings.
+
+**PR 4**
+
+- The address with no header configured: the connection, also with a
+  made-up `X-Forwarded-For` and a made-up `CLIENT-IP`.
+- With the header: IPv4 and IPv6, with and without a port, an IPv4 mapped in
+  IPv6, the name in another case; and the cases that give the connection: no
+  header, two lines, a list, a text, an empty value, `CLIENT_IP` in place of
+  `CLIENT-IP`.
+- The middleware: two addresses in the header have a counter each; one
+  address with other made-up headers has one; the warning comes once for
+  each request, with the name, and a secret put as the value is in no log.
+- The demo: Turnstile gets the address of the header.
+- The setting: empty by default, names of headers accepted, anything else
+  refused at startup with its message, and a leftover
+  `Demo__TrustedProxyCount` ignored.
 
 ## Done when
 
@@ -548,10 +615,12 @@ has the same file can find its record.
 3. From the site, a file goes through the demo, and its receipt passes
    `/verify` and the script.
 4. The client's address. Six requests in a row to
-   `/api/v1/demo/notarize`, each with a different made-up `X-Forwarded-For`:
-   the sixth must be HTTP 429. In Application Insights, the log line of that
-   429 must carry the public address of whoever sent them, not one of the
-   made-up values.
+   `/api/v1/demo/notarize`, each with a different made-up `CLIENT-IP` and a
+   different made-up `X-Forwarded-For`: five HTTP 403, and then HTTP 429. In
+   Application Insights, the log line of that 429 must carry the public
+   address of whoever sent them. If it carries `127.0.0.1`, the platform is
+   not writing the header. If the sixth is not HTTP 429, or a line carries a
+   made-up value, the caller can write the header, and it must not be used.
 5. The app settings of the Function App contain no secret, and the
    identity has only the roles of decision 10.
 6. The relayer's balance on Sepolia covers the demo: one record takes about
