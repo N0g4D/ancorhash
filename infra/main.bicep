@@ -283,6 +283,13 @@ resource functionApp 'Microsoft.Web/sites@2025-03-01' = {
       Blockchain__Networks__11155111__NativeCoinId: 'ethereum'
       Blockchain__Networks__11155111__IsTestnet: 'true'
       Blockchain__Networks__11155111__ExplorerUrl: 'https://sepolia.etherscan.io'
+      // The header in which the platform writes the caller's address. On this
+      // plan the app sees the same connection for every caller, 127.0.0.1, and
+      // the platform puts the caller's address in CLIENT-IP, in place of
+      // whatever the caller sent under that name: verified on 11 December 2026.
+      // The limit per address of the demo counts on it, so check 4 of the guide
+      // verifies it again after every deployment.
+      Demo__ClientAddressHeader: 'CLIENT-IP'
     }
   }
 }

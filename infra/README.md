@@ -19,7 +19,7 @@ in the history of the shell.
 | A Log Analytics workspace with a daily cap, and Application Insights on it | The logs of the host and of the worker |
 | A user-assigned managed identity, with six role assignments | The app reaches its storage and the vault with it, with no key or connection string |
 | A Flex Consumption plan (`FC1`) and the Function App | `dotnet-isolated` 10.0, 2,048 MB, `maximumInstanceCount` 1, HTTPS only, CORS for the origins of the site |
-| The app settings | None of them is a secret |
+| The app settings | The storage and Application Insights connections, the identity, the vault, the registry, the relayer key, Sepolia, and the header with the caller's address. None of them is a secret |
 
 The identity has four roles on its own storage account, the ones of
 [Microsoft's quickstart](https://learn.microsoft.com/azure/azure-functions/functions-create-first-function-bicep)
@@ -32,6 +32,13 @@ memory of pending transactions and the lock on the relayer's nonce live in
 the memory of one instance, and one instance is also a ceiling on the cost.
 If a deployment refuses `maximumInstanceCount` 1, stop there: with more
 instances those limits must be thought again.
+
+One app setting is about the plan itself: `Demo__ClientAddressHeader`, with
+the value `CLIENT-IP`. The API trusts no header for the caller's address
+unless this setting names one, and on this plan it needs one: the address of
+the connection is `127.0.0.1` for every caller, and the platform writes the
+caller's address in `CLIENT-IP`. Check 4 of step 7 verifies it, after every
+deployment.
 
 ## Before you start
 
@@ -216,7 +223,7 @@ resources to create and leaves the vault as it is. The outputs are the host
 name of the API and the principal id of its identity:
 
 ```bash
-HOST=$(az deployment group show --resource-group "$RG" --name ancorhash-api \
+API_HOST=$(az deployment group show --resource-group "$RG" --name ancorhash-api \
   --query properties.outputs.functionAppHostName.value --output tsv)
 PRINCIPAL=$(az deployment group show --resource-group "$RG" --name ancorhash-api \
   --query properties.outputs.identityPrincipalId.value --output tsv)
@@ -224,6 +231,16 @@ PRINCIPAL=$(az deployment group show --resource-group "$RG" --name ancorhash-api
 
 Deploying again is safe. It puts the app settings back to the ones of the
 template: a setting added by hand goes away.
+
+**A deployment that exists already** takes a change of the template in the
+same way: the same what-if, the same `create`, then the code again (step 5)
+and the checks (step 7). There the what-if lists most resources as modified
+even when the template has not changed for them. It cannot read the app
+settings that are there, so it shows every one as new, and it counts as
+changes the values that are known only while deploying, such as the
+principal of a role assignment, and properties that the template does not
+set. What tells the two apart is the template: `git diff` on it shows what
+the deployment will change.
 
 ## 5. The code
 
@@ -277,7 +294,7 @@ works everywhere: it calls neither.
 1. The demo lists its networks: the answer has Ethereum Sepolia.
 
    ```bash
-   curl -sS "https://$HOST/api/v1/demo/chains"
+   curl -sS "https://$API_HOST/api/v1/demo/chains"
    ```
 
    The first request after a quiet period waits for a cold start.
@@ -287,10 +304,10 @@ works everywhere: it calls neither.
    showing it and passed to `curl` on standard input.
 
    ```bash
-   curl -sS -o /dev/null -w '%{http_code}\n' "https://$HOST/api/v1/chains"
+   curl -sS -o /dev/null -w '%{http_code}\n' "https://$API_HOST/api/v1/chains"
 
    printf 'API key: ' && IFS= read -rs API_KEY && echo
-   printf 'X-Api-Key: %s' "$API_KEY" | curl -sS -H @- "https://$HOST/api/v1/chains"
+   printf 'X-Api-Key: %s' "$API_KEY" | curl -sS -H @- "https://$API_HOST/api/v1/chains"
    unset API_KEY
    ```
 
@@ -299,14 +316,16 @@ works everywhere: it calls neither.
    This is also the check that CORS and Turnstile are right.
 
 4. The limit per address sees the caller's address. Six requests in a row,
-   each with a different made-up `X-Forwarded-For`: the first five are HTTP
-   403, because the token is not one of Turnstile, and the sixth must be
-   HTTP 429. None of them records anything.
+   each with a different made-up `CLIENT-IP` and a different made-up
+   `X-Forwarded-For`: the first five are HTTP 403, because the token is not
+   one of Turnstile, and the sixth must be HTTP 429. None of them records
+   anything.
 
    ```bash
    for i in 1 2 3 4 5 6; do
-     curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$HOST/api/v1/demo/notarize" \
-       -H 'Content-Type: application/json' -H "X-Forwarded-For: 203.0.113.$i" \
+     curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$API_HOST/api/v1/demo/notarize" \
+       -H 'Content-Type: application/json' \
+       -H "CLIENT-IP: 203.0.113.$i" -H "X-Forwarded-For: 198.51.100.$i" \
        -d '{"document_id":"demo","document_hash":"0x10fd2bb778aa0c869b203add42a3bec07e74e428153388b80db340a9df4744d1","chain_id":11155111,"turnstile_token":"none"}'
    done
    ```
@@ -317,14 +336,43 @@ works everywhere: it calls neither.
    ```kusto
    traces
    | where timestamp > ago(30m)
-   | where message startswith "Rate limit superato"
+   | where message startswith "Rate limit superato" or message startswith "Demo:ClientAddressHeader"
    | project timestamp, message
    ```
 
-   The line must carry your own public address, the one that
-   `curl -sS https://api.ipify.org` shows, and not one of the made-up
-   values. If it does not, stop: the limit per address does not hold, and
-   `Demo__TrustedProxyCount` needs another look.
+   There must be one line, "Rate limit superato", and it must carry your own
+   public address, the one that `curl -sS https://api.ipify.org` shows.
+   Anything else means that the limit per address does not hold:
+
+   - **The line carries `127.0.0.1`.** The API is counting on the address of
+     the connection, which on this plan is the same for every caller. Either
+     the setting is not there, or the code is not the one that reads it, or
+     the platform is no longer writing the header: in that case each request
+     also has a line that starts with `Demo:ClientAddressHeader`.
+   - **The sixth answer is not 429, or a line carries a made-up value.** The
+     header in the setting is one that the caller can write: it must not be
+     used. Empty the setting, and find the header that the platform writes.
+
+   This is what the platform did with the headers of a request on 11
+   December 2026, for whoever deploys somewhere else and has to find out
+   again:
+
+   - `X-Forwarded-For` reaches the Functions host with the caller's address
+     and port appended by the platform, after whatever the caller wrote. It
+     does not reach the code: the host passes the request to the worker with
+     the header rewritten to one value, the address of whoever connected to
+     the host, and the worker consumes it. On this plan that is a local
+     component of the platform, hence `127.0.0.1`.
+   - `CLIENT-IP` is written by the platform, with the caller's address and
+     port, and replaces what the caller sent: one value, two lines, a list,
+     or the name in another case.
+   - `CLIENT_IP`, with an underscore, `X-Client-IP`, `X-Real-IP`,
+     `X-Azure-ClientIP`, `X-Azure-SocketIP`, `X-Forwarded-Client-Ip` and
+     `True-Client-IP` reach the code as the caller wrote them.
+
+   On another plan, or behind a proxy, do not take this for granted: leave
+   `Demo__ClientAddressHeader` empty until this check, with a made-up value
+   under the name of the header, shows that the caller cannot write it.
 
 5. The app settings hold no secret, and the identity has the six roles of
    the template and no others: four on the storage account, Key Vault
@@ -423,7 +471,8 @@ az consumption budget create-with-rg --resource-group "$RG" --budget-name ancorh
   that say why a request failed.
 - **It puts nothing in front of the API**: no Front Door, no CDN, no
   proxy, no custom domain. The limit per address needs the caller's
-  address, and behind a proxy the app sees only the proxy.
+  address, and behind a proxy `CLIENT-IP` would be the address of the
+  proxy.
 - **It does not publish the code** (step 5), and it sets no budget
   (step 8).
 - **It does not close the storage account or the vault to the public
