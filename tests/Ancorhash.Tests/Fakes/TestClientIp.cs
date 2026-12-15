@@ -7,11 +7,18 @@ namespace Ancorhash.Tests.Fakes;
 internal static class TestClientIp
 {
     /// <summary>
-    /// Il resolver dell'indirizzo del client con il numero di proxy indicato davanti
-    /// all'app; senza, quello predefinito di <see cref="DemoOptions"/>.
+    /// L'intestazione in cui la piattaforma scrive l'indirizzo di chi chiama, nei
+    /// test che ne configurano una: quella di Azure Functions Flex Consumption.
     /// </summary>
-    public static ClientIpResolver Resolver(int? trustedProxyCount = null) =>
-        new(Options.Create(trustedProxyCount is { } count
-            ? new DemoOptions { TrustedProxyCount = count }
-            : new DemoOptions()));
+    public const string PlatformHeader = "CLIENT-IP";
+
+    /// <summary>
+    /// Il resolver dell'indirizzo di chi chiama con l'intestazione indicata in
+    /// Demo:ClientAddressHeader; senza, nessuna, come è predefinito in
+    /// <see cref="DemoOptions"/>.
+    /// </summary>
+    public static ClientIpResolver Resolver(string? clientAddressHeader = null) =>
+        new(Options.Create(clientAddressHeader is null
+            ? new DemoOptions()
+            : new DemoOptions { ClientAddressHeader = clientAddressHeader }));
 }
