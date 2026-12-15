@@ -415,10 +415,10 @@ the log line of the 429 carried `127.0.0.1`, not the caller's address.
     startup: empty, or the name of a header. Empty, the address is the one
     of the connection, whatever the request carries. With a name, it is the
     value of that header, but only if the header has one line with one
-    value, and that value is an IP address, with or without a port. In
-    every other case it is the address of the connection, never another
-    value. The name is matched without regard to case, and it is that name
-    alone;
+    value, and that value is an IP address, with or without a port. An
+    address with a zone, such as `fe80::1%eth0`, does not count. In every
+    other case it is the address of the connection, never another value.
+    The name is matched without regard to case, and it is that name alone;
   - when the name is set and the header gives no address, the middleware of
     the rate limit logs a warning, one for each request, with the name of
     the header and never its value: it is how to notice that the platform
@@ -486,11 +486,13 @@ the log line of the 429 carried `127.0.0.1`, not the caller's address.
   made-up `X-Forwarded-For` and a made-up `CLIENT-IP`.
 - With the header: IPv4 and IPv6, with and without a port, an IPv4 mapped in
   IPv6, the name in another case; and the cases that give the connection: no
-  header, two lines, a list, a text, an empty value, `CLIENT_IP` in place of
-  `CLIENT-IP`.
+  header, two lines, a list, an address with a zone, a list after a zone, a
+  text, an empty value, `CLIENT_IP` in place of `CLIENT-IP`.
 - The middleware: two addresses in the header have a counter each; one
-  address with other made-up headers has one; the warning comes once for
-  each request, with the name, and a secret put as the value is in no log.
+  address with other made-up headers has one; six lists after a zone, each
+  with another first address, have one, the one of the connection; the
+  warning comes once for each request, with the name, and a secret put as
+  the value is in no log.
 - The demo: Turnstile gets the address of the header.
 - The setting: empty by default, names of headers accepted, anything else
   refused at startup with its message, and a leftover

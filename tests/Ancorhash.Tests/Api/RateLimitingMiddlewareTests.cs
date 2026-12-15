@@ -140,6 +140,31 @@ public sealed class RateLimitingMiddlewareTests
     }
 
     [Fact]
+    public async Task AListAfterAZone_WithAnotherFirstAddressOnEveryRequest_IsTheConnection_WithOneCounter_AndAWarningPerRequest()
+    {
+        // Per IPEndPoint.TryParse la zona di un IPv6 è tutto ciò che segue il %: questa
+        // lista sarebbe il suo primo indirizzo. Su una piattaforma che aggiungesse il suo
+        // valore in coda a quello di chi chiama, chi chiama ne sceglierebbe uno a ogni
+        // richiesta, e avrebbe un contatore nuovo ogni volta.
+        var statuses = new List<int>();
+        for (var request = 1; request <= 6; request++)
+        {
+            var response = await InvokeAsync($"::ffff:203.0.113.{request}%x, 198.51.100.7:1234");
+            statuses.Add(response.StatusCode);
+        }
+
+        Assert.Equal([200, 200, 200, 200, 200, 429], statuses);
+        Assert.Equal(1, _counters.Count);
+        Assert.Equal(6, _logs.Entries.Count(entry => entry.StartsWith(
+            "Warning: Demo:ClientAddressHeader:", StringComparison.Ordinal)));
+        Assert.Contains($"per IP {Connection} ", Assert.Single(_logs.Entries, entry => entry.Contains("Rate limit superato")));
+        // Del valore nel log non c'è niente: né il primo indirizzo, né il secondo, né la zona.
+        Assert.DoesNotContain("203.0.113.", _logs.Text);
+        Assert.DoesNotContain("198.51.100.", _logs.Text);
+        Assert.DoesNotContain("%x", _logs.Text);
+    }
+
+    [Fact]
     public async Task WithoutAConfiguredHeader_TheConnectionCounts_WhateverTheRequestCarries_AndNoWarningIsWritten()
     {
         var middleware = Middleware(clientAddressHeader: null);

@@ -21,9 +21,11 @@ public sealed class DemoOptions
     /// l'indirizzo di chi chiama, e che chi chiama non può scrivere (variabile
     /// d'ambiente Demo__ClientAddressHeader). Su quell'indirizzo la demo conta il
     /// limite per IP, e lo ricevono Turnstile e i log. Vuota, come è se manca, l'API
-    /// non legge nessuna intestazione e vale l'indirizzo della connessione. Su Azure
-    /// Functions Flex Consumption è CLIENT-IP: lì la connessione è la stessa per
-    /// tutti. Dopo ogni deploy il risultato va verificato, come spiega il README.
+    /// non legge nessuna intestazione e vale l'indirizzo della connessione. Con un
+    /// nome, dell'intestazione vale un valore solo che sia un indirizzo IP, con o
+    /// senza porta: un indirizzo con una zona non vale. Su Azure Functions Flex
+    /// Consumption è CLIENT-IP: lì la connessione è la stessa per tutti. Dopo ogni
+    /// deploy il risultato va verificato, come spiega il README.
     /// </summary>
     [RegularExpression(
         HeaderNamePattern,

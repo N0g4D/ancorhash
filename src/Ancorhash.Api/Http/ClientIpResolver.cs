@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using Ancorhash.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Http;
@@ -23,6 +24,13 @@ namespace Ancorhash.Api.Http;
 /// </summary>
 public sealed class ClientIpResolver(IOptions<DemoOptions> options)
 {
+    /// <summary>
+    /// I caratteri di cui è fatto un indirizzo IP, con o senza porta: cifre
+    /// esadecimali, due punti, punto e parentesi quadre.
+    /// </summary>
+    private static readonly SearchValues<char> AddressCharacters =
+        SearchValues.Create("0123456789ABCDEFabcdef:.[]");
+
     /// <summary>Il nome dell'intestazione configurata; vuoto se non ce n'è una.</summary>
     public string HeaderName => options.Value.ClientAddressHeader ?? string.Empty;
 
@@ -39,12 +47,24 @@ public sealed class ClientIpResolver(IOptions<DemoOptions> options)
         if (HeaderName.Length > 0)
         {
             // Il nome non distingue maiuscole e minuscole, ed è solo quello: con
-            // CLIENT-IP, un'intestazione CLIENT_IP non viene letta. TryParse toglie la
-            // porta, anche da un IPv6 tra parentesi quadre, e rifiuta una lista.
+            // CLIENT-IP, un'intestazione CLIENT_IP non viene letta.
             var lines = httpContext.Request.Headers[HeaderName];
-            if (lines.Count == 1 && IPEndPoint.TryParse(lines[0].AsSpan(), out var endpoint))
+            if (lines.Count == 1)
             {
-                return ClientAddress.From(endpoint.Address);
+                // TryParse toglie la porta, anche da un IPv6 tra parentesi quadre, ma
+                // non basta a dire che il valore è un indirizzo solo: accetta un IPv6
+                // con una zona, e per zona prende tutto ciò che segue il %, virgole e
+                // spazi compresi, così che una lista varrebbe per il suo primo
+                // indirizzo. Una lista la rifiuta il controllo che viene prima: il
+                // valore deve essere fatto solo dei caratteri di un indirizzo. Lo stesso
+                // controllo rifiuta un indirizzo con una zona, che chi chiama da
+                // Internet non ha.
+                var value = lines[0].AsSpan();
+                if (!value.ContainsAnyExcept(AddressCharacters)
+                    && IPEndPoint.TryParse(value, out var endpoint))
+                {
+                    return ClientAddress.From(endpoint.Address);
+                }
             }
 
             headerGaveNoAddress = true;
