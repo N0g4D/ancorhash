@@ -372,7 +372,9 @@ works everywhere: it calls neither.
 
    On another plan, or behind a proxy, do not take this for granted: leave
    `Demo__ClientAddressHeader` empty until this check, with a made-up value
-   under the name of the header, shows that the caller cannot write it.
+   under the name of the header, shows that the caller cannot write it. The
+   code of the diagnostic that logged all this was never merged: it is in
+   the tag `diag-client-address`.
 
 5. The app settings hold no secret, and the identity has the six roles of
    the template and no others: four on the storage account, Key Vault

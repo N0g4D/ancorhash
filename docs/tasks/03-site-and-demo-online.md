@@ -379,13 +379,33 @@ Europe. Of the six checks, 1, 2, 3, 5 and 6 passed: a file recorded from the
 site gave a receipt that passes `/verify` and the script. Check 4 did not:
 the log line of the 429 carried `127.0.0.1`, not the caller's address.
 
+On 15 December 2026, with the code of PR 4 (commit `46103ee`), the template
+was deployed again on the deployment that existed already, with the same
+command, and it succeeded. Then the code was published from the branch of
+the PR. The Function App has 14 app settings: `Demo__ClientAddressHeader` is
+there, and `Demo__TrustedProxyCount`, which had been added by hand, is gone.
+
+Check 4 passed. Six requests, each with a made-up `X-Forwarded-For` and a
+made-up `CLIENT-IP` in a different form: one value; two lines; a list;
+`::ffff:203.0.113.4%x, 203.0.113.44:4444`;
+`[2001:db8::5%x, 203.0.113.55]:5555`; and `2001:db8::6%x` under the name
+`Client-Ip`. The answers were five HTTP 403 and then HTTP 429. The log had
+one line, "Rate limit superato", with the public address of whoever sent
+them, and no warning: the platform replaced the header in all six forms.
+The Functions host was at version 4.1056.250.
+
+After that, a file recorded from the site gave a receipt that passes
+`/verify`: CORS, Turnstile and signing work after the template was deployed
+again. So all six checks of the appendix pass.
+
 ### PR 4: after the checks
 
 - **The caller's address.** The check did not confirm that the Functions
   host gives the app the caller's address. A temporary diagnostic, on a
   branch that was never merged, logged what the host and the worker see of a
-  request to `POST /api/v1/demo/notarize`. On Flex Consumption, on 11
-  December 2026, with version 4.1055.300 of the Functions host:
+  request to `POST /api/v1/demo/notarize`. Its code stays in the tag
+  `diag-client-address`. On Flex Consumption, on 11 December 2026, with
+  version 4.1055.300 of the Functions host:
   - `X-Forwarded-For` reaches the host with the caller's address and port
     appended by the platform, after the made-up values. It does not reach
     the worker: the host passes the request on with the header rewritten to
