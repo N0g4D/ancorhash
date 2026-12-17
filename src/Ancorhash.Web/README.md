@@ -234,3 +234,7 @@ curl -si https://ethereum-sepolia-rpc.publicnode.com \
   1200×630, black on white, with the title. It was made once, as a
   screenshot of a page with that text, and is not built: nothing in
   `package.json` is there for it.
+- `public/favicon.svg` is the icon of the site: the mark of Ancorhash, in
+  white on a black tile. The mark in the header is the component `Mark`.
+  The drawings and the short form are described in
+  [`docs/brand`](../../docs/brand).
