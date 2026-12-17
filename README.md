@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/ancorhash-sigla-white.svg">
+    <img src="docs/brand/ancorhash-sigla.svg" alt="A#" height="40">
+  </picture>
+</p>
+
 # Ancorhash
 
 [![backend](https://github.com/N0g4D/ancorhash/actions/workflows/backend.yml/badge.svg?branch=main)](https://github.com/N0g4D/ancorhash/actions/workflows/backend.yml)
