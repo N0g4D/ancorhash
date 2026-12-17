@@ -3,6 +3,7 @@ import { CLOUDFLARE_PRIVACY, GITHUB, LICENSE } from '../links.ts'
 import { DEMO, HOME, VERIFY } from '../pages/route.ts'
 import type { Page } from '../pages/route.ts'
 import { ExternalLink, PageLink } from './Links.tsx'
+import { Mark } from './Mark.tsx'
 import { NAV_LINK } from './styles.ts'
 
 /** What every page has around it: the header, and the footer with the privacy note. */
@@ -12,6 +13,7 @@ export function Layout({ page, children }: { page: Page; children: ReactNode }) 
       <header className="border-b border-neutral-300">
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-baseline justify-between gap-x-8 gap-y-2 px-5 py-4">
           <PageLink to={HOME} className="text-lg font-bold tracking-tight">
+            <Mark className="mr-2 inline-block size-5 align-[-0.2em]" />
             Ancorhash
           </PageLink>
           <nav aria-label="Site" className="flex gap-6 text-sm">
