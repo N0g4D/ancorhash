@@ -97,10 +97,10 @@ public sealed class ClientIpResolverTests
     [InlineData("203.0.113.7,")]
     // Una lista dopo una zona: per IPEndPoint.TryParse la zona di un IPv6 è tutto ciò
     // che segue il %, virgole e spazi compresi, e il valore sarebbe il primo indirizzo.
-    [InlineData("::ffff:203.0.113.9%x, 79.168.198.224:53477")]
-    [InlineData("2001:db8::dead%x, 79.168.198.224:53477")]
-    [InlineData("2001:db8::dead%, 79.168.198.224:53477")]
-    [InlineData("[2001:db8::dead%x, 79.168.198.224]:53477")]
+    [InlineData("::ffff:203.0.113.9%x, 198.51.100.7:53477")]
+    [InlineData("2001:db8::dead%x, 198.51.100.7:53477")]
+    [InlineData("2001:db8::dead%, 198.51.100.7:53477")]
+    [InlineData("[2001:db8::dead%x, 198.51.100.7]:53477")]
     // Un indirizzo con una zona: chi chiama da Internet non ne ha una.
     [InlineData("fe80::1%1")]
     [InlineData("2001:db8::dead%x")]
